@@ -75,7 +75,7 @@ def number(x, language):
 
 
 def percent(x, language):
-    separator = " " if language == "fr" else ""
+    separator = " " if language == "fr" else ""
     return f"{100 * x:.0f}{separator}%"
 
 
