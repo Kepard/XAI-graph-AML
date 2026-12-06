@@ -1,6 +1,6 @@
-# Itération 6b : leurres locaux autour des transactions expliquées, régime figé. Modèles,
-# PGExplainer, cohorte et seuils de l'itération 5 ; seul le graphe change. Protocole fixé
-# avant tout résultat.
+# Iteration 6b adds local decoys around targets with models frozen.
+# Reuse PGExplainer, cohort, and thresholds from iteration 5. Only the graph changes.
+# The protocol was fixed before measuring results.
 seed: 42
 run: iter6b
 data:
@@ -11,7 +11,7 @@ model:
 training:
   device: cpu
   threads: 2
-  # Plafond de l'itération 5 (PGExplainer, ensemble commun).
+  # Reuse iteration 5's context cutoff for PGExplainer and the common cohort.
   max_context_edges: 1000
 models:
   M2: {kind: m2, run: outputs/iter3/m2/seed43}
@@ -20,16 +20,16 @@ descriptors: outputs/iter3/descriptors.parquet
 cohort:
   false_alerts: 50
 decoys:
-  # Chemins alternatifs (chaînes amont x→y→u, cycles v→a→b→u) et témoin de même volume
-  # (virements sortants y→z chez un voisin, sans chemin vers la cible).
+  # Add alternative paths (upstream x→y→u or cycle v→a→b→u) or matched noise.
+  # Noise adds outgoing y→z transfers at a neighbor without a path to the target.
   kinds: [chemins, bruit]
-  # Nombre de leurres par cible : part de la taille du contexte (arrondi supérieur).
-  # Niveaux emboîtés : un tirage unique, dont on garde les premiers.
+  # Round each target's decoy count up from the specified share of its context.
+  # Use nested levels from prefixes of a single draw.
   levels: [0.25, 0.5, 1.0]
-  # Une chaîne amont alternative est datée dans l'heure qui précède la transaction
-  # qu'elle prolonge.
+  # Place a synthetic upstream transfer in the hour before the transaction
+  # that it extends.
   chain_window_seconds: 3600
-  # Plafond relevé pour garder toute la cohorte une fois les leurres ajoutés.
+  # Raise the cutoff to retain the whole cohort after adding decoys.
   max_context_edges: 5000
   seed: 42
 explanation:

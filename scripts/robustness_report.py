@@ -1,21 +1,13 @@
-"""Tableaux et figure de l'itération 7 : les conclusions tiennent-elles ?
+"""Report robustness of the predefined iteration 4–6 conclusions.
 
-Conclusions éprouvées (fixées dans le plan avant tout résultat), sur les blanchiments dont
-le contexte a plus de 5 candidats, à k = 5 :
-- C1 : Fid+ de E5 > Fid+ de toute stratégie structurelle (H4), pour chaque modèle ;
-- C2 : M1, Fid+ de E1 > Fid+ de son témoin (IC > 0) (J4) ;
-- C3 : M2, Fid+ de E1 < 0 (contexte à décharge) ;
-- C4 : J complet de G-complète − E1+E5 > 0 (IC) (J5) ;
-- C5 : rappel de G-complète < rappel de E1 (justesse) ;
-- C6 : J6 (H3), sur les leurres.
-
-Variantes :
-- 7a : fidélité robuste (C1 à C4, plus le classement des stratégies selon J complet) ;
-- 7b : graines des modèles (C1 à C5) ;
-- 7c : tirages de leurres (C6).
-
-J7 : chaque variante reproduit ses conclusions, sauf au plus une, et le classement robuste
-garde un Spearman ≥ 0,8.
+At k = 5 on positives with more than five context candidates, C1 compares
+E5 Fid+ to structural strategies, C2 compares E1 with a random control for
+M1, C3 checks whether removing E1 raises M2 scores, C4 compares full J
+of G-full and E1+E5, C5 compares their recall to E1, and C6 checks J6
+under decoys. Robust fidelity (7a) covers C1–C4 plus the strategy
+ranking, model seeds (7b) cover C1–C5, and decoy draws (7c) cover C6.
+J7 tolerates one failed conclusion per variant and requires that the
+robust fidelity ranking be preserved.
 """
 
 import argparse
@@ -27,7 +19,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from budget_report import COLORS, INK, MARKERS, SURFACE, style, with_e3_mean  # noqa: E402
-from explanation_report import clean, fmt  # noqa: E402
+from explanation_report import clean, display_name, fmt  # noqa: E402
 from scipy.stats import spearmanr  # noqa: E402
 from structure_report import j6  # noqa: E402
 
@@ -45,7 +37,7 @@ def main_stratum(frame):
 
 
 def conclusions(frame, models, prefix, repeats, rng, with_recall=True):
-    """C1 à C5 sur une table d'explications ; `prefix` choisit la mesure (classique, robuste)."""
+    """Evaluate C1–C5 using either classical or robust metric columns."""
     main = main_stratum(frame)
     k5 = main[(main.budget == 5) | (main.strategy == "G*")]
 
@@ -84,7 +76,7 @@ def conclusions(frame, models, prefix, repeats, rng, with_recall=True):
 
 
 def ranking(frame, models, prefix):
-    """Moyenne de J complet par stratégie, et Spearman entre classique et robuste."""
+    """Calculate mean full J by strategy and Spearman correlation between both rankings."""
     k5 = main_stratum(frame)
     out = {}
     for model in models:
@@ -97,7 +89,7 @@ def ranking(frame, models, prefix):
 
 
 def plot_ranks(ranks, path):
-    """J complet classique contre robuste : un point par stratégie, un panneau par modèle."""
+    """Plot classical and robust full J by strategy, with one panel per model."""
     models = list(ranks)
     fig, axes = plt.subplots(1, len(models), figsize=(7.0, 3.0), squeeze=False,
                              facecolor=SURFACE)
@@ -110,24 +102,24 @@ def plot_ranks(ranks, path):
             size = 130 if MARKERS[strategy] in ("*", "P", "X", "+") else 60
             ax.scatter(x, y, s=size, color=COLORS[strategy], marker=MARKERS[strategy],
                        edgecolors=SURFACE, linewidths=1.2, zorder=3, alpha=0.9,
-                       label=strategy)
+                       label=display_name(strategy))
         ax.set_title(f"{model} — Spearman {ranks[model]['spearman']:.2f}", fontsize=9,
                      color=INK, loc="left")
-        ax.set_xlabel("J complet, fidélité classique (log-odds)", fontsize=8, color="#52514e")
+        ax.set_xlabel("Classical full J (log-odds)", fontsize=8, color="#52514e")
         if j == 0:
-            ax.set_ylabel("J complet, fidélité robuste", fontsize=8, color="#52514e")
+            ax.set_ylabel("Robust full J", fontsize=8, color="#52514e")
     handles, labels = axes[0][0].get_legend_handles_labels()
     fig.legend(handles, labels, fontsize=7, frameon=False, ncol=5, loc="lower center",
                labelcolor="#52514e", bbox_to_anchor=(0.5, -0.02))
-    fig.suptitle("Classement des stratégies : fidélité classique et robuste (α₁ = 0,1, "
-                 "α₂ = 0,9)", fontsize=10, color=INK, x=0.01, ha="left")
+    fig.suptitle("Strategy rankings by classical and robust fidelity (α₁ = 0.1, "
+                 "α₂ = 0.9)", fontsize=10, color=INK, x=0.01, ha="left")
     fig.tight_layout(rect=(0, 0.08, 1, 1))
     fig.savefig(path, dpi=200, facecolor=SURFACE)
     plt.close(fig)
 
 
 def decoy_draws(paths, models, repeats, seed):
-    """J6 par tirage, puis sur les tirages réunis (écarts de Fid+ moyennés par cible)."""
+    """Compute J6 per draw and after averaging Fid+ changes per target across draws."""
     per_draw, frames = {}, {}
     for name, path in paths.items():
         frame = pd.read_parquet(ROOT / path)
@@ -173,7 +165,7 @@ def main():
     models = list(config["models"])
     rng = np.random.default_rng(seed)
 
-    # 7a : fidélité robuste.
+    # 7a. Robust fidelity.
     robust = with_e3_mean(pd.read_parquet(out / "robust.parquet"))
     classical = conclusions(robust, models, "classical_", repeats, rng, with_recall=False)
     robust_c = conclusions(robust, models, "robust_", repeats, rng, with_recall=False)
@@ -185,7 +177,7 @@ def main():
     plot_ranks({m: {"means": r["means"], "spearman": r["spearman"]} for m, r in ranks.items()},
                figures / "robust_vs_classic.png")
 
-    # 7b : graines.
+    # 7b. Model seeds.
     seeds = {"m2s43-m1s42 (itération 5)": "outputs/iter5/explanations.parquet"}
     for pair in config["seeds"]["pairs"]:
         label = "-".join(f"{n.lower()}s{s}" for n, s in pair.items())
@@ -217,13 +209,13 @@ def main():
             values[f"{model}:contexte à décharge"] = float((effect < -1e-4).mean())
         key_values[label] = values
 
-    # 7c : tirages de leurres.
+    # 7c. Decoy draws.
     draws = {"s42 (6b)": "outputs/iter6b/explanations.parquet",
              "s43": f"{config['output']}/decoys/s43/explanations.parquet",
              "s44": f"{config['output']}/decoys/s44/explanations.parquet"}
     per_draw, pooled = decoy_draws(draws, models, repeats, seed)
 
-    # Jalon J7.
+    # Milestone J7.
     allowed, threshold = config["milestone"]["allowed_failures"], config["milestone"]["spearman"]
     variants = {"fidélité robuste": robust_c,
                 **{f"graines {k}": v for k, v in seed_results.items()
@@ -234,7 +226,7 @@ def main():
             failed = [k.split(":")[1] for k, v in result.items()
                       if k.startswith(model) and not v["ok"]]
             verdict[f"{name} — {model}"] = {"failed": failed, "ok": len(failed) <= allowed}
-    # C6 (J6) se juge « pour au moins un modèle » ; un tirage n'éprouve que C6.
+    # A decoy draw evaluates only C6, which must hold for at least one model.
     for name, draw in per_draw.items():
         if not name.startswith("s42"):
             failed = [] if draw["met"] else ["C6"]
@@ -252,11 +244,11 @@ def main():
               "milestone_j7": {"met": met, "spearman_ok": spearman_ok, "verdict": verdict}}
     write_json(out / "robustness.json", clean(report))
 
-    names = {"C1": "C1 format le plus fidèle", "C2": "C2 E1 fidèle à M1",
-             "C3": "C3 contexte de M2 à décharge", "C4": "C4 J5", "C5": "C5 G-complète moins juste"}
-    lines = ["## 7a. Fidélité classique et robuste (blanchiments, contexte > 5, k = 5)", "",
-             "| Modèle | Stratégie | Fid+ classique | Fid+ robuste | J complet classique "
-             "| J complet robuste | J robuste du témoin |", "|---|---|---|---|---|---|---|"]
+    names = {"C1": "C1 format is most faithful", "C2": "C2 E1 is faithful to M1",
+             "C3": "C3 M2 context lowers suspicion", "C4": "C4 J5", "C5": "C5 G-full is less correct"}
+    lines = ["## 7a. Classical and robust fidelity (laundering, context > 5, k = 5)", "",
+             "| Model | Strategy | Classical Fid+ | Robust Fid+ | Classical full J "
+             "| Robust full J | Robust control J |", "|---|---|---|---|---|---|---|"]
     main = main_stratum(robust)
     for model in models:
         part = main[main.model == model]
@@ -264,38 +256,39 @@ def main():
             rows = part[part.strategy == strategy]
             if rows.empty:
                 continue
-            lines.append(f"| {model} | {strategy} | {fmt(rows.classical_fid_plus_logit.mean(), 2)} "
+            lines.append(f"| {model} | {display_name(strategy)} | {fmt(rows.classical_fid_plus_logit.mean(), 2)} "
                          f"| {fmt(rows.robust_fid_plus_logit.mean(), 3)} "
                          f"| {fmt(rows.classical_gain.mean(), 2)} "
                          f"| {fmt(rows.robust_gain.mean(), 3)} "
                          f"| {fmt(rows.robust_random_gain.mean(), 3)} |")
-    lines += ["", "Spearman entre classements (J complet, toutes stratégies) : "
+    lines += ["", "Spearman rank correlation (full J, all strategies): "
               + ", ".join(f"{m} {r['spearman']:.2f}" for m, r in ranks.items())
-              + " ; (J à attributs fixes, stratégies structurelles) : "
+              + " ; (fixed-feature J, structural strategies): "
               + ", ".join(f"{m} {r['spearman']:.2f}" for m, r in fixed_ranks.items()) + ".", "",
-              "| Conclusion | Classique | Robuste |", "|---|---|---|"]
+              "| Conclusion | Classical | Robust |", "|---|---|---|"]
     for key in classical:
         model, c = key.split(":")
         detail = ""
         if "mean" in robust_c[key] and "low" in robust_c[key]:
             detail = (f" ({fmt(robust_c[key]['mean'], 3)} [{fmt(robust_c[key]['low'], 3)} ; "
                       f"{fmt(robust_c[key]['high'], 3)}])")
-        lines.append(f"| {model} {names[c]} | {'oui' if classical[key]['ok'] else 'non'} "
-                     f"| {'oui' if robust_c[key]['ok'] else 'non'}{detail} |")
-    lines += ["", "## 7b. Graines des modèles (fidélité classique)", "",
-              "| Conclusion | " + " | ".join(seeds) + " |", "|---|" + "---|" * len(seeds)]
+        lines.append(f"| {model} {names[c]} | {'yes' if classical[key]['ok'] else 'no'} "
+                     f"| {'yes' if robust_c[key]['ok'] else 'no'}{detail} |")
+    lines += ["", "## 7b. Model seeds (classical fidelity)", "",
+              "| Conclusion | " + " | ".join(label.replace("itération", "iteration") for label in seeds) + " |", "|---|" + "---|" * len(seeds)]
     for key in seed_results[next(iter(seeds))]:
         model, c = key.split(":")
         lines.append(f"| {model} {names[c]} | " + " | ".join(
-            "oui" if seed_results[s][key]["ok"] else "non" for s in seeds) + " |")
-    lines += ["", "| Grandeur | " + " | ".join(seeds) + " | Moyenne ± écart-type |",
+            "yes" if seed_results[s][key]["ok"] else "no" for s in seeds) + " |")
+    lines += ["", "| Metric | " + " | ".join(label.replace("itération", "iteration") for label in seeds) + " | Mean ± SD |",
               "|---|" + "---|" * (len(seeds) + 1)]
     for key in key_values[next(iter(seeds))]:
         vals = [key_values[s][key] for s in seeds]
-        lines.append(f"| {key} | " + " | ".join(fmt(v, 2) for v in vals)
+        lines.append(f"| {key.replace('rappel', 'recall').replace('G-complète', 'G-full')
+                           .replace('contexte à décharge', 'context lowers suspicion')} | " + " | ".join(fmt(v, 2) for v in vals)
                      + f" | {np.mean(vals):.2f} ± {np.std(vals, ddof=1):.2f} |")
-    lines += ["", "## 7c. Tirages de leurres (G-structure, k = 5, chemin possible)", "",
-              "| Tirage | Modèle | ΔFid+ chemins | ΔFid+ chemins − bruit | Δ non unique | J6 |",
+    lines += ["", "## 7c. Decoy draws (G-structure, k = 5, alternative paths possible)", "",
+              "| Draw | Model | Path ΔFid+ | Path minus noise ΔFid+ | Δ non-unique | J6 |",
               "|---|---|---|---|---|---|"]
 
     def ci(stat):
@@ -305,18 +298,18 @@ def main():
             r = draw["models"][model]
             lines.append(f"| {name} | {model} | {ci(r['ΔFid+ chemins'])} "
                          f"| {ci(r['ΔFid+ chemins − bruit'])} | {ci(r['Δ non unique'])} "
-                         f"| {'oui' if r['met'] else 'non'} |")
+                         f"| {'yes' if r['met'] else 'no'} |")
     for model, r in pooled.items():
-        lines.append(f"| réunis | {model} | {ci(r['ΔFid+ chemins'])} "
+        lines.append(f"| Combined | {model} | {ci(r['ΔFid+ chemins'])} "
                      f"| {ci(r['ΔFid+ chemins − bruit'])} | {ci(r['Δ non unique'])} "
-                     f"| {'oui' if r['met'] else 'non'} |")
-    lines += ["", f"## Jalon J7 : {'atteint' if met else 'non atteint'}", "",
-              f"Classement robuste conservé (Spearman ≥ {threshold}) : "
-              f"{'oui' if spearman_ok else 'non'}.", "",
-              "| Variante | Conclusions non reproduites | Tolérée |", "|---|---|---|"]
+                     f"| {'yes' if r['met'] else 'no'} |")
+    lines += ["", f"## Milestone J7 : {'met' if met else 'unmet'}", "",
+              f"Robust ranking preserved (Spearman ≥ {threshold}) : "
+              f"{'yes' if spearman_ok else 'no'}.", "",
+              "| Variant | Conclusions that failed | Within allowance |", "|---|---|---|"]
     for name, v in verdict.items():
-        lines.append(f"| {name} | {', '.join(v['failed']) or '—'} | {'oui' if v['ok'] else 'non'} |")
-    lines += ["", "Figure : `figures/robust_vs_classic.png`."]
+        lines.append(f"| {display_name(name).replace('tirage ', 'draw ').replace('graines ', 'seeds ')} | {', '.join(v['failed']) or '—'} | {'yes' if v['ok'] else 'no'} |")
+    lines += ["", "Figure `figures/robust_vs_classic.png`."]
     (out / "robustness.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
 

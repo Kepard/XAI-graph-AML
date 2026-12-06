@@ -1,9 +1,9 @@
-"""Tableaux de l'itération 4 à partir de `explanations.parquet` (explain_strategies.py).
+"""Build iteration 4 tables from explanations.parquet.
 
-Strate principale : les blanchiments dont le contexte a plus de k candidats (la sélection
-y est un vrai choix). Chaque stratégie est comparée à son témoin aléatoire de même taille
-(E0) ; le jalon J4 demande qu'au moins une stratégie dépasse ce témoin en Fid+, avec un
-intervalle de confiance à 95 % (bootstrap apparié) entièrement au-dessus de 0.
+The main cohort has more than k context candidates so that each
+selection is meaningful. Compare strategies with same-size random
+evidence. J4 requires a positive paired Fid+ difference with a 95%
+bootstrap interval entirely above zero for at least one strategy.
 """
 
 import argparse
@@ -18,14 +18,50 @@ from xai_aml.explainers.attributes import GROUPS
 from xai_aml.explanation_quality import bootstrap_ci
 
 STRATEGIES = ["E0", "E1", "E2", "E3", "E3 graine 43", "E5"]
-NAMES = {"E0": "E0 aléatoire", "E1": "E1 voisinage", "E2": "E2 chemins",
-         "E3": "E3 PGExplainer", "E3 graine 43": "E3 PGExplainer (graine 43)",
-         "E5": "E5 attributs", "Contexte": "Tout le contexte"}
+NAMES = {"E0": "E0 random", "E1": "E1 recent neighbors", "E2": "E2 paths",
+         "E3": "E3 PGExplainer", "E3 graine 43": "E3 PGExplainer (seed 43)",
+         "E5": "E5 features", "Contexte": "Full context"}
 STRUCTURAL = ["E1", "E2", "E3", "E3 graine 43"]
 
 
+DISPLAY_NAMES = {
+    "G-complète": "G-full", "complète": "full", "justesse": "correctness",
+    "tous": "all", "locaux": "local", "longs": "long", "hors motif": "outside patterns",
+    "négatif": "negative", "détectés": "detected", "manqués": "missed",
+    "1 à 5": "1–5", "6 à 20": "6–20", "21 à 100": "21–100", "plus de 100": "over 100",
+    "heure": "time", "montant": "amount", "devise": "currency",
+    "relation nouvelle": "new relationship",
+    "émetteur ou destinataire sans passé": "sender or recipient without history",
+    "éventail ou virements": "fan or transfers", "cycle ou chaîne": "cycle or chain",
+    "transaction isolée": "individual transfer",
+    "blanchiments détectés": "detected laundering", "blanchiments manqués": "missed laundering",
+    "fausses alertes": "false alerts", "chemins": "path", "bruit": "noise",
+    "week-end": "weekend", "jours ouvrés": "weekdays",
+    "AP validation": "Validation AP", "AP test": "Test AP", "F1 test": "Test F1",
+    "Précision test": "Test precision", "Rappel test": "Test recall",
+    "Aléatoire": "Random", "M0 règles": "M0 rules",
+    "M1 attributs": "M1 attributes", "M1 attributs + graphe": "M1 attributes + graph",
+    "M2 cible seule": "M2 target only", "logistique attributs": "logistic regression, attributes",
+    "le plus connecté": "most connected", "médian": "median", "plus grand": "largest",
+    "chaîne amont de 2": "two-transfer upstream chain",
+    "chaîne amont de 1": "inbound transfer",
+    "ΔFid+ chemins": "Path ΔFid+", "ΔFid+ bruit": "Noise ΔFid+",
+    "ΔFid+ chemins − bruit": "Path minus noise ΔFid+",
+    "Δ non unique": "Δ non-unique", "non unique, niveau 0": "Non-unique, level zero",
+    "fidélité robuste": "robust fidelity",
+    "mesuré": "measured", "règle": "rule", "citer la structure": "show transactions",
+    "voisins ou chemins": "neighbors or paths",
+}
+
+
+def display_name(name):
+    """Translate a legacy label at the presentation boundary."""
+    text = str(name)
+    return DISPLAY_NAMES.get(text, text.replace("Rappel à précision", "Recall at precision"))
+
+
 def clean(value):
-    """Valeurs JSON : NaN devient null, types numpy convertis."""
+    """Convert NumPy scalars and map NaN to null for JSON."""
     if isinstance(value, dict):
         return {str(k): clean(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -60,7 +96,7 @@ def share(series):
 
 
 def summary(part):
-    """Moyennes d'une stratégie sur une strate."""
+    """Average a strategy's measurements on one cohort."""
     return {
         "n": len(part),
         "fid_plus": share(part.fid_plus), "random_fid_plus": share(part.random_fid_plus),
@@ -80,7 +116,7 @@ def summary(part):
 
 
 def context_rows(frame):
-    """Référence « tout le contexte » : on retire tout, ou on garde tout."""
+    """Report the reference obtained by removing or keeping the full context."""
     rows = frame[frame.strategy == "E1"].copy()
     rows["strategy"] = "Contexte"
     rows["fid_plus"] = rows.p_original - rows.p_empty
@@ -98,9 +134,9 @@ def context_rows(frame):
 
 
 def main_table(frame, models):
-    lines = ["| Modèle | Stratégie | n | Fid+ | Fid+ E0 | Fid− | Fid− E0 | Fid+ log-odds "
-             "| Fid+ log-odds E0 | Fid− log-odds | Caract. | Taille | Comptes | Connexe "
-             "| Forme nommée | Temps (ms) | Appels | Jaccard perturb. |",
+    lines = ["| Model | Strategy | n | Fid+ | Fid+ E0 | Fid− | Fid− E0 | Fid+ log-odds "
+             "| Fid+ log-odds E0 | Fid− log-odds | Caract. | Size | Accounts | Connexe "
+             "| Recognizable structure | Time (ms) | Model calls | Perturbed Jaccard |",
              "|" + "---|" * 18]
     out = {}
     for model in models:
@@ -124,7 +160,7 @@ def main_table(frame, models):
 
 
 def milestone(frame, models, repeats, seed):
-    """J4 : différence appariée Fid+ − Fid+ du témoin, IC à 95 % par bootstrap."""
+    """Bootstrap the paired Fid+ difference from the control for milestone J4."""
     rng = np.random.default_rng(seed)
     result = {}
     for model in models:
@@ -144,8 +180,8 @@ def correctness_tables(frame, models):
     rows = frame[frame.mates_context.notna() & (frame.mates_context > 0)
                  & frame.strategy.isin(["E0", *STRUCTURAL])]
     groups = ["tous", "locaux", "longs", *sorted(rows.pattern.unique())]
-    header = "| Modèle | Stratégie | " + " | ".join(
-        f"{g} ({rows[(rows.model == models[0]) & (rows.strategy == 'E1')].pipe(lambda r: len(r) if g == 'tous' else len(r[r.group == g]) if g in ('locaux', 'longs') else len(r[r.pattern == g]))})"
+    header = "| Model | Strategy | " + " | ".join(
+        f"{display_name(g)} ({rows[(rows.model == models[0]) & (rows.strategy == 'E1')].pipe(lambda r: len(r) if g == 'tous' else len(r[r.group == g]) if g in ('locaux', 'longs') else len(r[r.pattern == g]))})"
         for g in groups) + " |"
     out, tables = {}, {}
     for metric in ("precision", "recall", "iou"):
@@ -177,9 +213,9 @@ def correctness_tables(frame, models):
 
 def attribute_tables(frame, models):
     e5 = frame[(frame.strategy == "E5") & (frame.cohort == "blanchiment")]
-    lines = ["| Modèle | Groupe de motifs | n | " + " | ".join(GROUPS)
-             + " | Groupe le plus souvent choisi | Retrait de tous les attributs "
-             "| Retrait de tout le contexte |", "|" + "---|" * (len(GROUPS) + 6)]
+    lines = ["| Model | Pattern group | n | " + " | ".join(map(display_name, GROUPS))
+             + " | Most-selected group | Remove all features "
+             "| Remove all context |", "|" + "---|" * (len(GROUPS) + 6)]
     out = {}
     for model in models:
         part = e5[e5.model == model]
@@ -193,16 +229,16 @@ def attribute_tables(frame, models):
                                    "top_share": top.to_dict(),
                                    "attributes_drop_logit": share(members.attributes_drop_logit),
                                    "structure_drop_logit": share(members.structure_drop_logit)}
-            lines.append(f"| {model} | {g} | {len(members)} | "
+            lines.append(f"| {model} | {display_name(g)} | {len(members)} | "
                          + " | ".join(fmt(drops[a], 2) for a in GROUPS)
-                         + f" | {top.index[0]} ({top.iloc[0]:.0%}) "
+                         + f" | {display_name(top.index[0])} ({top.iloc[0]:.0%}) "
                          f"| {fmt(share(members.attributes_drop_logit), 2)} "
                          f"| {fmt(share(members.structure_drop_logit), 2)} |")
     return lines, out
 
 
 def breakdown(frame, models, column, values):
-    lines = ["| Modèle | Stratégie | " + " | ".join(str(v) for v in values) + " |",
+    lines = ["| Model | Strategy | " + " | ".join(display_name(v) for v in values) + " |",
              "|" + "---|" * (len(values) + 2)]
     out = {}
     for model in models:
@@ -240,7 +276,7 @@ def main():
     alert_lines, alert_out = main_table(frame[(frame.cohort == "fausse alerte")
                                               & (frame.n_candidates > k)], models)
     detected = positives[positives.detected & (positives.n_candidates > k)]
-    decision_lines = ["| Modèle | Stratégie | n | Alerte perdue sans E | Alerte gardée avec E seule |",
+    decision_lines = ["| Model | Strategy | n | Alert lost without E | Alert kept with E alone |",
                       "|---|---|---|---|---|"]
     decision_out = {}
     for model in models:
@@ -285,61 +321,61 @@ def main():
                  "correctness_query_seconds": run["correctness_query_seconds"]},
     }
     write_json(out / "explanations.json", clean(report))
-    j4_lines = ["| Modèle | Stratégie | Échelle | Fid+ − témoin | IC à 95 % | n |",
+    j4_lines = ["| Model | Strategy | Scale | Fid+ minus control | 95% CI | n |",
                 "|---|---|---|---|---|---|"]
     for key, v in j4.items():
         model, strategy, scale = key.split(":")
         if strategy == "E3 graine 43":
-            continue  # Graine principale déclarée : 42 ; la graine 43 mesure la stabilité.
+            continue  # Seed 42 is primary. Seed 43 measures stability.
         j4_lines.append(f"| {model} | {NAMES[strategy]} | {scale} | {fmt(v['mean'])} "
                         f"| [{fmt(v['low'])} ; {fmt(v['high'])}] | {v['n']} |")
     text = [
-        f"Budget k = {k}. Cohorte : {run['cohort']['positives']} blanchiments du test "
-        f"(ensemble commun) et des fausses alertes de chaque modèle "
+        f"Budget k = {k}. The cohort has {run['cohort']['positives']} test laundering cases "
+        f"(common cohort), plus false alerts for each model "
         f"({', '.join(f'{m} {n}' for m, n in run['cohort']['false_alerts'].items())}). "
-        f"Seuils de validation : {', '.join(f'{m} {t:.4f}' for m, t in run['thresholds'].items())}.",
+        f"Validation thresholds: {', '.join(f'{m} {t:.4f}' for m, t in run['thresholds'].items())}.",
         "",
-        f"Blanchiments sans aucun contexte : {report['positives_without_context']} ; "
-        f"tailles de contexte : {report['positives_by_context']}.",
+        f"Laundering cases without context: {report['positives_without_context']} ; "
+        f"context sizes: { {display_name(label): n for label, n in report['positives_by_context'].items()} }.",
         "",
-        f"## Blanchiments dont le contexte a plus de {k} candidats",
+        f"## Laundering targets with more than {k} context candidates",
         "", *main_lines, "",
-        "E0 : témoin aléatoire de même taille (moyenne de tirages). Fid+ = f(G) − f(G \\ E) ; "
-        "Fid− = f(G) − f(E ∪ cible). « Tout le contexte » : retirer tout le contexte, ou "
-        "garder tout. Pour E5, la taille est 1 groupe d'attributs et le témoin est un groupe "
-        "pris au hasard.",
-        "", "## Fausses alertes dont le contexte a plus de k candidats", "", *alert_lines, "",
-        "## Décision au seuil (blanchiments détectés, contexte > k)", "", *decision_lines, "",
-        f"## Jalon J4 : {'atteint' if j4_met else 'non atteint'}", "", *j4_lines, "",
-        "## Justesse (blanchiments ayant au moins un partenaire de motif dans le contexte)", "",
-        f"Partenaires de motif : {fmt(visible['mates_context_mean'], 1)} en moyenne dans le "
-        f"contexte, pour {fmt(visible['mates_prior_mean'], 1)} antérieurs ; "
-        f"{visible['share_prior_in_context']:.0%} de la partie antérieure des motifs est "
-        f"visible dans le contexte à deux sauts.", "",
-        "### Précision", "", *tables["precision"], "",
-        "### Rappel (partie du motif visible dans le contexte)", "", *tables["recall"], "",
+        "E0 averages random explanations of the same size. Fid+ = f(G) − f(G \\ E). "
+        "Fid− = f(G) − f(E ∪ target). Full context means removing or keeping "
+        "the entire context. E5 selects one feature group and the control draws "
+        "one group at random.",
+        "", "## False alerts with more than k context candidates", "", *alert_lines, "",
+        "## Decisions at the threshold (detected laundering, context > k)", "", *decision_lines, "",
+        f"## Milestone J4 : {'met' if j4_met else 'unmet'}", "", *j4_lines, "",
+        "## Correctness for laundering cases with a visible pattern member", "",
+        f"An average of {fmt(visible['mates_context_mean'], 1)} pattern members appear in "
+        f"context, out of {fmt(visible['mates_prior_mean'], 1)} earlier members. "
+        f"The two-hop context contains {visible['share_prior_in_context']:.0%} of earlier pattern "
+        f"members.", "",
+        "### Precision", "", *tables["precision"], "",
+        "### Recall (visible portion of the pattern)", "", *tables["recall"], "",
         "### IoU", "", *tables["iou"], "",
-        "## Attributs de la cible (E5) : baisse moyenne du log-odds au retrait de chaque groupe",
+        "## E5 mean log-odds drop when removing each target feature group",
         "", *attr_lines, "",
-        "## Écart à E0 en Fid+ (log-odds) selon la détection (contexte > k)", "",
+        "## Fid+ difference from E0 by detection outcome (log-odds, context > k)", "",
         *detect_lines, "",
-        "## Écart à E0 en Fid+ (log-odds) selon la taille du contexte", "", *size_lines, "",
-        "## Écart à E0 en Fid+ (log-odds) selon le groupe de motifs (contexte > k)", "",
+        "## Fid+ difference from E0 by context size (log-odds)", "", *size_lines, "",
+        "## Fid+ difference from E0 by pattern group (log-odds, context > k)", "",
         *group_lines, "",
-        f"## Couverture de E2 : {coverage['non_empty']:.0%} des blanchiments avec contexte "
-        f"ont au moins un chemin ; {coverage['with_cycle']:.0%} un cycle. Chemins retenus : "
-        f"{coverage['units']}.", "",
-        "## Coûts", "",
-        f"- Cypher, par cible : E1 {report['cost']['cypher_ms_per_target']['E1']:.2f} ms, "
+        f"## E2 coverage: {coverage['non_empty']:.0%} of laundering cases with context "
+        f"have a path and {coverage['with_cycle']:.0%} have a cycle. Selected paths: "
+        f"{ {display_name(label): n for label, n in coverage['units'].items()} }.", "",
+        "## Cost", "",
+        f"- Cypher, per target: E1 {report['cost']['cypher_ms_per_target']['E1']:.2f} ms, "
         f"E2 {report['cost']['cypher_ms_per_target']['E2']:.2f} ms.",
         "- PROFILE : " + "; ".join(
-            f"{name} ({p['context_edges']} arêtes) E1 {p['E1']['db_hits']} db hits / "
+            f"{display_name(name)} ({p['context_edges']} edges) E1 {p['E1']['db_hits']} db hits / "
             f"{p['E1']['milliseconds']} ms, E2 {p['E2']['db_hits']} db hits / "
             f"{p['E2']['milliseconds']} ms" for name, p in run["cypher_profiles"].items()) + ".",
-        "- Entraînement de PGExplainer : " + ", ".join(
-            f"graine {s} {r['seconds']:.0f} s" for s, r in run["pg"].items()) + ".",
-        f"- Enregistrement des explications dans Neo4j : {run['neo4j_save_seconds']:.1f} s ; "
-        f"requête de justesse : {run['correctness_query_seconds']:.2f} s.",
+        "- PGExplainer training : " + ", ".join(
+            f"seed {s} {r['seconds']:.0f} s" for s, r in run["pg"].items()) + ".",
+        f"- Save explanations to Neo4j: {run['neo4j_save_seconds']:.1f} s ; "
+        f"correctness query: {run['correctness_query_seconds']:.2f} s.",
     ]
     (out / "explanations.md").write_text("\n".join(text) + "\n")
     print("\n".join(text))

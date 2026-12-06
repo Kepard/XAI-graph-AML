@@ -1,19 +1,13 @@
-"""Règle de guidage : choisir la forme d'une explication d'après le voisinage local (6c).
+"""Learn an explanation selection rule from the local neighborhood (iteration 6c).
 
-Deux questions, chacune tranchée par un arbre de décision peu profond, appris sur ce que
-voit la prédiction : les 13 descripteurs stricts, la taille du contexte et les drapeaux
-d'absence. Ni attributs, ni score, ni label, ni motif.
+Two shallow decision trees use the 13 strict descriptors, context size,
+and absence flags. They exclude target attributes, model scores, labels,
+and ground truth. The first predicts whether removing all context
+decreases the log-odds score with fixed features. The second chooses E1
+or E2 by fixed-feature J at the given budget, favoring E1 in a tie.
 
-1. **Citer la structure ?** Le contexte incrimine-t-il la cible : le score baisse-t-il
-   quand on retire tout le contexte (log-odds, attributs fixes) ? Sinon, aucune
-   explication par transactions ne peut être fidèle : on explique par les attributs et
-   les absences, et l'on dit que le contexte joue à décharge.
-2. **Voisins ou chemins ?** Si oui, laquelle de E1 (voisinage récent) et E2 (chemins
-   temporels) a le meilleur gain J à attributs fixes, à budget fixé (E1 en cas d'égalité).
-
-L'arbre est lui-même la réponse lisible à « quelles caractéristiques du graphe permettent
-une explication structurelle ». Il est évalué en validation croisée répétée : chaque
-cible reçoit la moyenne de ses résultats hors pli.
+Evaluate with repeated cross-validation and average each target's
+out-of-fold predictions.
 """
 
 import numpy as np
@@ -24,33 +18,33 @@ from sklearn.tree import DecisionTreeClassifier, export_text
 from xai_aml.descriptors import DESCRIPTORS
 
 FLAGS = ["new_relation", "new_sender", "new_receiver"]
-# Écart minimal (log-odds) pour dire que le contexte incrimine : M2 calcule par lots, et
-# deux évaluations d'un même contexte diffèrent jusqu'à 3·10⁻⁶.
+# Minimum log-odds drop to consider context incriminating. M2 uses batches,
+# and repeat evaluations of one context can differ by up to 3e-6.
 TOLERANCE = 1e-4
 FEATURES = [*DESCRIPTORS, "n_candidates", *FLAGS]
-# Ce que la règle ne doit jamais voir : vérité terrain, sortie du modèle, attributs.
+# Exclude ground truth, model outputs, and target features from the selection rule.
 FORBIDDEN = {"label", "cohort", "pattern", "mates_context", "mates_prior", "p_original",
              "logit_original", "logit_target_only", "incriminates", "best_structure",
              "threshold", "detected"}
 
 
 def rule_features(descriptors, n_candidates):
-    """Variables de la règle pour des cibles (index `tx_id`)."""
+    """Build selection rule features for targets indexed by tx_id."""
     table = descriptors.loc[n_candidates.index, DESCRIPTORS].copy()
     table["n_candidates"] = n_candidates
     table["new_relation"] = (table.parallel == 0).astype(int)
     table["new_sender"] = (table.src_in + table.src_out == 0).astype(int)
     table["new_receiver"] = (table.dst_in + table.dst_out == 0).astype(int)
     if FORBIDDEN & set(table.columns):
-        raise AssertionError("Une variable interdite est entrée dans la règle.")
+        raise AssertionError("The selection rule received an excluded feature.")
     return table[FEATURES]
 
 
 def case_table(explanations, descriptors, budget, target_only=None):
-    """Une ligne par (modèle, cible) : variables, labels des deux questions, J et justesse.
+    """Build one row per model and target with features, labels, J, and correctness.
 
-    `target_only` (facultatif) : log-odds sans contexte par (modèle, cible), quand les
-    explications ne contiennent pas la colonne `logit_target_only`.
+    Optional target_only provides log-odds after removing context when
+    these scores are stored separately.
     """
     k = explanations[explanations.budget == budget]
     keys = ["model", "tx_id"]
@@ -60,7 +54,7 @@ def case_table(explanations, descriptors, budget, target_only=None):
     if target_only is not None:
         base["logit_target_only"] = target_only.reindex(base.index)
     if base.logit_target_only.isna().any():
-        raise ValueError("Score sans contexte manquant pour une cible.")
+        raise ValueError("A target is missing its score without context.")
     by_strategy = k.set_index([*keys, "strategy"])
     gains = by_strategy.gain_fixed.unstack()
     recall = by_strategy.recall.unstack()
@@ -85,7 +79,7 @@ def tree(max_depth, min_samples_leaf, class_weight, seed):
 
 
 def out_of_fold(features, labels, cfg, seed):
-    """Prédictions hors pli : une colonne par répétition de la validation croisée."""
+    """Return out-of-fold predictions, one column per cross-validation repetition."""
     features, labels = np.asarray(features, dtype=float), np.asarray(labels)
     predictions = np.empty((len(labels), cfg["repeats"]), dtype=labels.dtype)
     for repeat in range(cfg["repeats"]):
@@ -98,13 +92,13 @@ def out_of_fold(features, labels, cfg, seed):
 
 
 def balanced_accuracy(labels, correct):
-    """Exactitude équilibrée à partir de la justesse moyenne de chaque cible."""
+    """Calculate balanced accuracy from each target's mean correctness."""
     labels, correct = np.asarray(labels), np.asarray(correct, dtype=float)
     return float(np.mean([correct[labels == c].mean() for c in np.unique(labels)]))
 
 
 def bootstrap_balanced(labels, correct, repeats, rng, level=0.95):
-    """IC de l'exactitude équilibrée par bootstrap stratifié sur les cibles."""
+    """Bootstrap balanced accuracy across targets, stratified by class."""
     labels, correct = np.asarray(labels), np.asarray(correct, dtype=float)
     groups = [np.flatnonzero(labels == c) for c in np.unique(labels)]
     draws = [np.mean([correct[rng.choice(g, len(g))].mean() for g in groups])
@@ -115,9 +109,10 @@ def bootstrap_balanced(labels, correct, repeats, rng, level=0.95):
 
 
 def chosen_values(predictions, values):
-    """Valeur moyenne, sur les répétitions, de la stratégie choisie pour chaque cible.
+    """Average the selected strategy value over repeats for each target.
 
-    `values` : tableau (cibles × stratégies) ; `predictions` : noms de colonnes choisis.
+    values contains one row per target and one column per strategy.
+    predictions provides the chosen column names.
     """
     columns = {name: i for i, name in enumerate(values.columns)}
     array = values.to_numpy(dtype=float)
@@ -136,6 +131,6 @@ def fit_rule(cases, label, cfg, seed):
 
 
 def learnable(labels, cfg):
-    """Assez de cibles par classe pour des plis et des feuilles de la taille demandée."""
+    """Check class counts against the required fold and leaf sizes."""
     counts = pd.Series(labels).value_counts()
     return len(counts) == 2 and counts.min() >= cfg["folds"] * cfg["min_samples_leaf"] // 2

@@ -1,5 +1,5 @@
-# Fenêtre de l'itération 1 (week-end du 3 au 5 septembre) avec le protocole temporel
-# strict : contexte et ports limités aux minutes strictement antérieures à la cible.
+# Use iteration 1's weekend window (September 3–5) with the strict temporal rule.
+# Contexts and ports use transactions from strictly earlier minutes.
 seed: 42
 data:
   source: data/raw/HI-Small_Trans.csv
@@ -37,8 +37,8 @@ explanation:
   random_repeats: 10
 output: outputs/iter2
 descriptors:
-  # Échantillon : tous les positifs et des négatifs tirés par partition.
+  # Sample all positives and a random set of negatives in each split.
   negatives_per_split: 300
   batch_size: 200
-  # Plafond des comptages de chemins (cycles et chemins amont) par transaction.
+  # Cap cycle and upstream path counts per transaction.
   path_cap: 1000

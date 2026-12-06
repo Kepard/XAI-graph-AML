@@ -29,7 +29,7 @@ def all_frame_descriptors(df, cap=1000):
 def test_frame_descriptors_follow_the_cypher_definition(cycle_frame):
     df = cycle_frame("fixture")
     rows = all_frame_descriptors(df)
-    # Mêmes valeurs attendues que pour les requêtes Cypher (`test_descriptors.py`).
+    # Expect the same values as the Cypher queries in test_descriptors.py.
     assert rows.loc["fixture:2"].to_dict() == {
         "src_out": 1, "src_in": 2, "dst_in": 1, "dst_out": 1,
         "src_counterparties": 1, "dst_counterparties": 1, "parallel": 1,
@@ -41,7 +41,7 @@ def test_frame_descriptors_follow_the_cypher_definition(cycle_frame):
     reference = reference_descriptors(df, df.tx_id).set_index("tx_id")
     pd.testing.assert_frame_equal(rows[DEGREES + RECENCY], reference[DEGREES + RECENCY],
                                   check_dtype=False, check_names=False)
-    # Retirer A→B (t0) coupe le cycle et la chaîne amont de t2.
+    # Removing A→B (t0) breaks both the cycle and the chain into t2.
     kept = df.drop(index=0).reset_index(drop=True)
     after = frame_descriptors(kept.source, kept.target, kept.timestamp, 1)
     assert after["cycles_len3"] == 0 and after["upstream_paths_2"] == 0
@@ -70,10 +70,10 @@ def test_zero_mask_equals_edge_removal(config, context):
     masked, masked_logit = scorer.score(context, mask)
     removed, removed_logit = scorer.score(drop_edges(context, [1, 3]), np.ones(3))
     np.testing.assert_allclose(masked_logit, removed_logit, atol=1e-6)
-    # La cible reste gardée, même si le masque l'omet.
+    # Keep the target even when it is omitted by the mask.
     np.testing.assert_allclose(scorer.score(context, ~np.eye(5, dtype=bool)[0])[0],
                                scorer.score(context, np.ones(5))[0], atol=1e-7)
-    with pytest.raises(ValueError, match="cible"):
+    with pytest.raises(ValueError, match="target"):
         drop_edges(context, [0])
 
 
@@ -98,7 +98,7 @@ def test_m1_scorer_rebuilds_the_feature_matrix(cycle_frame):
                                                   descriptors)[0])[:, 1]
     np.testing.assert_array_equal(scorer.score(context, np.ones(context.num_edges))[0],
                                   expected)
-    # Sans contexte, les descripteurs sont ceux d'une transaction sans passé.
+    # An empty context gives the descriptors of a transaction with no history.
     alone = scorer.descriptors(context, np.eye(context.num_edges, dtype=bool)[
         int(context.target_pos)])
     assert alone == [0] * 11 + [-1, -1]
@@ -111,20 +111,20 @@ def references(df, position, k):
 
 def test_reference_explanations_on_the_cycle(cycle_frame):
     df = cycle_frame("ds")
-    # Cible t2 (C→A, minute 4) : antérieures t0 (A→B, 0), t1 (B→C, 2), t4 (C→A, 1),
-    # t6 (D→C, 0) et t7 (B→D, 3), qui ne touche ni A ni C.
+    # Earlier transfers for t2 (C→A, minute 4) are t0 (A→B, 0), t1 (B→C, 2),
+    # t4 (C→A, 1), t6 (D→C, 0), and t7 (B→D, 3), which touches neither A nor C.
     neighbours, paths = references(df, 2, 5)
     assert neighbours == ["ds:1", "ds:4", "ds:0", "ds:6"]
-    # Le cycle A→B→C passe avant la chaîne amont t6 ; A→B→D→C ne respecte pas le temps.
+    # The cycle A→B→C precedes chain t6. A→B→D→C is not time-ordered.
     assert paths == {"selection": ["ds:0", "ds:1", "ds:6"], "units": [0, 2],
                      "available": [1, 1, 2]}
     neighbours, paths = references(df, 2, 2)
     assert neighbours == ["ds:1", "ds:4"] and paths["selection"] == ["ds:0", "ds:1"]
-    # Stables par construction : retirer une transaction hors explication ne change rien.
+    # The selections are stable to removing a transaction outside the explanation.
     neighbours, paths = references(df, 2, 3)
-    kept = df.drop(index=[5, 6, 7]).reset_index(drop=True)  # hors de E1 = t1, t4, t0
+    kept = df.drop(index=[5, 6, 7]).reset_index(drop=True)  # outside E1 = t1, t4, t0
     assert references(kept, 2, 3)[0] == neighbours
-    kept = df.drop(index=[4, 7]).reset_index(drop=True)  # hors de E2 = t0, t1, t6
+    kept = df.drop(index=[4, 7]).reset_index(drop=True)  # outside E2 = t0, t1, t6
     assert references(kept, 2, 3)[1]["selection"] == paths["selection"]
 
 
@@ -141,7 +141,7 @@ def test_cypher_explanations_match_python(cycle_frame):
                 for position, tx_id in enumerate(df.tx_id):
                     neighbours, paths = references(df, position, k)
                     assert found[tx_id] == {"E1": neighbours, "E2": paths}
-            with pytest.raises(ValueError, match="absentes"):
+            with pytest.raises(ValueError, match="missing from Neo4j"):
                 cypher_candidates(store, dataset_id, ["missing"], 5)
         finally:
             store.delete_dataset(dataset_id)
@@ -161,7 +161,7 @@ def test_attribute_groups_partition_the_target_attributes(transactions):
 
 
 class ToyScorer:
-    """p = 0,2 + 0,3·[t1 gardée] + 0,1·[t2 gardée] ; log-odds = 10·p."""
+    """p = 0.2 + 0.3·[t1 kept] + 0.1·[t2 kept], and log-odds = 10·p."""
 
     def score(self, context, masks):
         masks = np.asarray(masks, dtype=bool).reshape(-1, context.num_edges)
@@ -185,7 +185,7 @@ def test_fidelity_compares_to_random_explanations_of_the_same_size(context):
         expected = np.mean([0.3 * (1 in d) + 0.1 * (2 in d) for d in draws])
         assert random[size]["fid_plus"] == pytest.approx(expected)
     assert random[0]["fid_plus"] == 0 and random[0]["fid_minus"] == pytest.approx(0.4)
-    with pytest.raises(ValueError, match="cible"):
+    with pytest.raises(ValueError, match="target"):
         fidelity(ToyScorer(), context, {"a": [0, 1]}, repeats=1, rng=rng)
     assert decision(0.9, 0.95, 0.4, 0.5) == {"detected": True, "alert_lost_on_removal": True,
                                              "alert_kept_alone": True}
@@ -200,7 +200,7 @@ def star(edges, target=0, y=None):
 
 
 def test_shapes_name_cycles_fans_and_upstream_chains():
-    # Cible 0→1 en position 0.
+    # Target 0→1 is at position 0.
     cycle = star([(0, 1), (1, 2), (2, 0), (3, 4)])
     assert shape(cycle, [1, 2]) == {"accounts": 3, "connected": True, "shape": "cycle"}
     assert shape(cycle, [1, 3])["connected"] is False
@@ -239,10 +239,10 @@ def test_explanations_saved_in_batch_and_correctness_query(cycle_frame):
                        {**base, "id": f"{dataset_id}:E5", "strategy": "E5",
                         "selected_tx_ids": [], "attributes": ["montant"]}]
             store.save_explanations(records)
-            store.save_explanations(records)  # Idempotent : aucune relation en double.
+            store.save_explanations(records)  # Check idempotence by checking for duplicate relationships.
             rows = {r["id"]: r for r in store.query(CORRECTNESS_QUERY, dataset=dataset_id,
                                                      run="test")}
-            # Partie antérieure du motif : t0 et t1 (t5 est postérieure à la cible).
+            # Earlier pattern members are t0 and t1. t5 follows the target.
             assert rows[f"{dataset_id}:E1"] == {"id": f"{dataset_id}:E1", "size": 2,
                                                 "hits": 1, "prior_mates": 2}
             assert rows[f"{dataset_id}:E5"]["size"] == 0

@@ -1,4 +1,4 @@
-"""Étape 3 : entraîner PGExplainer sur train, puis examiner validation et test."""
+"""Train PGExplainer on training contexts and inspect validation and test cases."""
 
 import argparse
 import json
@@ -18,7 +18,7 @@ from xai_aml.visualization import draw_explanation
 
 
 def choose_cases(graph, indices, count, seed, index, probabilities=None, min_context_edges=1):
-    """Cohorte d'inspection équilibrée/riche, explicitement non représentative."""
+    """Select a varied inspection cohort for illustration."""
     rng = np.random.default_rng(seed)
     indices = np.asarray(indices, dtype=int)
     positive = indices[graph.y[indices].numpy() == 1]
@@ -36,16 +36,16 @@ def choose_cases(graph, indices, count, seed, index, probabilities=None, min_con
         seen.add(int(i))
         context = index.context(int(i))
         if context is not None:
-            # En évaluation, conserver les positifs isolés : une explication de
-            # contexte vide est informative. Les négatifs choisis doivent permettre
-            # une vraie sélection (plus de candidats que le budget top-k).
+            # Keep isolated positives for evaluation because an empty explanation
+            # is informative. Choose negative cases with more candidates than
+            # the top-k budget to allow a meaningful selection.
             positive_evaluation_case = probabilities is not None and int(graph.y[i]) == 1
             if positive_evaluation_case or context.num_edges - 1 >= min_context_edges:
                 cases.append((int(i), context))
         if len(cases) >= count:
             break
     if not cases:
-        raise ValueError("Aucun contexte non trivial admissible pour PGExplainer.")
+        raise ValueError("No eligible nontrivial contexts for PGExplainer.")
     return cases
 
 
@@ -65,7 +65,7 @@ def main():
     model, checkpoint = load_model(out / "model.pt", config["training"]["device"])
     manifest = json.loads((folder / "manifest.json").read_text())
     if manifest["dataset_id"] != checkpoint["dataset_id"]:
-        raise ValueError("Le modèle et les données proviennent de sous-ensembles différents.")
+        raise ValueError("The model and data use different training subsets.")
     temporal = check_temporal(manifest, config)
     model.requires_grad_(False)
     original_fingerprint = state_fingerprint(model)
@@ -84,7 +84,7 @@ def main():
             indices = predictions.edge_index.to_numpy()
             scores = dict(zip(indices, predictions.p_illicit))
             count = cfg[f"{split}_cases"]
-        # Même cohorte pour toutes les graines de l'explicateur : seul l'apprentissage varie.
+        # Use the same cohort for every explainer seed so only training varies.
         minimum = 1 if split == "train" else cfg["top_k"] + 1
         cases[split] = choose_cases(graph, indices, count, config["seed"], index, scores, minimum)
         cases[split] = [(i, c.to(config["training"]["device"])) for i, c in cases[split]]
@@ -104,7 +104,7 @@ def main():
                 "epoch": explainer._curr_epoch, "model_fingerprint": original_fingerprint,
                 "dataset_id": manifest["dataset_id"], "fingerprint": pg_fingerprint},
                run / "explainer.pt")
-    # Contrôler le rechargement du réseau auxiliaire sur le premier contexte réel.
+    # Verify the reloaded explainer on the first real context.
     restored = TransactionPGExplainer(cfg["epochs"], cfg["learning_rate"],
                                      cfg["edge_size"], cfg["edge_entropy"])
     restored.load_state_dict(torch.load(run / "explainer.pt", weights_only=False)["state_dict"])
@@ -142,7 +142,7 @@ def main():
                     draw_explanation(context, chosen, run / f"case_{position}.png",
                                      f"{tx_id} — p(suspect)={metrics['p_illicit_original']:.3f}")
     if state_fingerprint(model) != original_fingerprint:
-        raise AssertionError("Les paramètres du détecteur ont changé pendant l'explication.")
+        raise AssertionError("Detector parameters changed during explanation.")
     test_records = [r for r in records if r["split"] == "test"]
     keys = ("sufficiency_gap", "comprehensiveness", "random_sufficiency_gap_mean",
             "random_comprehensiveness_mean", "class_preserved", "explanation_seconds")
@@ -150,12 +150,12 @@ def main():
         "seed": seed, "temporal": temporal, "history": history, "records": records,
         "test_means": {key: float(np.mean([r["metrics"][key] for r in test_records])) for key in keys},
         "model_unchanged": True, "checkpoint_reload_verified": True,
-        "cohort": "inspection: positives, scores élevés et négatives; non représentative",
-        "mask_semantics": "messages des deux directions couplés; cible et attributs/ports conservés",
+        "cohort": "Inspection cohort of positives, high scores, and negatives",
+        "mask_semantics": "Coupled forward and reverse masks with the target, features, and ports kept",
     }
     write_json(run / "explanations.json", report)
     print(json.dumps(report["test_means"], indent=2), flush=True)
-    print(f"Explications sauvegardées dans {run.relative_to(ROOT)} et Neo4j.", flush=True)
+    print(f"Saved explanations to {run.relative_to(ROOT)} and Neo4j.", flush=True)
 
 
 if __name__ == "__main__":

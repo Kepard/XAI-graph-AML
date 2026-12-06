@@ -17,7 +17,7 @@ def config():
 
 @pytest.fixture
 def context():
-    # Deux virements 0→1, un voisin connecté et un compte situé deux sauts plus loin.
+    # Two 0→1 transfers, a connected neighbor, and an account two hops away.
     return Data(
         x=torch.tensor([[1., 1.], [1., 1.], [1., 0.], [1., 0.]]),
         edge_index=torch.tensor([[0, 0, 1, 2, 3], [1, 1, 2, 3, 1]]),
@@ -45,8 +45,8 @@ def transactions():
     return pd.DataFrame(rows)
 
 
-# (émetteur, destinataire, minute). La cible t2 (C→A, minute 4) ferme le cycle A→B→C ;
-# t3 est de la même minute, t4 un virement parallèle antérieur, t5 est postérieure.
+# (sender, recipient, minute). Target t2 (C→A, minute 4) closes A→B→C.
+# t3 shares the minute, t4 is an earlier parallel transfer, and t5 is later.
 CYCLE_EDGES = [("A", "B", 0), ("B", "C", 2), ("C", "A", 4), ("C", "A", 4), ("C", "A", 1),
                ("A", "B", 6), ("D", "C", 0), ("B", "D", 3)]
 

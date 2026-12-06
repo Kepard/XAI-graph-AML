@@ -1,9 +1,9 @@
-# Itération 6c : règle de guidage. Deux arbres de décision peu profonds par modèle, appris
-# sur les explications de l'itération 5 (week-end) et transférés à la fenêtre des jours
-# ouvrés (6a). Protocole fixé avant tout résultat.
+# Iteration 6c trains two shallow selection trees per model on weekend
+# explanations from iteration 5 and evaluates transfer to the weekday window (6a).
+# The protocol was fixed before measuring results.
 seed: 42
 sources:
-  # Week-end : le score sans contexte vient de l'itération 4 (même modèles, même cohorte).
+  # Use the weekend target-only score from iteration 4 for the same models and cohort.
   week-end: {explanations: outputs/iter5/explanations.parquet,
              descriptors: outputs/iter3/descriptors.parquet,
              target_only: outputs/iter4/explanations.parquet}
@@ -11,13 +11,13 @@ sources:
                  descriptors: outputs/iter6a/descriptors.parquet}
 train_on: week-end
 rule:
-  # Variables disponibles à la prédiction : les 13 descripteurs stricts, la taille du
-  # contexte et les drapeaux d'absence. Ni attributs, ni score, ni label, ni motif.
+  # Use only prediction-time descriptors (13), context size, and absence flags.
+  # Exclude target attributes, scores, labels, and ground-truth patterns.
   budget: 5
   max_depth: 3
   min_samples_leaf: 10
   class_weight: balanced
-  # Validation croisée répétée : chaque cible reçoit la moyenne de ses résultats hors pli.
+  # Average each target's out-of-fold results over repeated cross-validation.
   folds: 2
   repeats: 25
   bootstrap: 1000

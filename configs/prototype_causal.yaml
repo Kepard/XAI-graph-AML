@@ -1,5 +1,5 @@
-# Prototype (même fenêtre que configs/prototype.yaml) avec le protocole temporel strict :
-# contexte et ports limités aux minutes strictement antérieures à la cible.
+# Use the prototype window with the strict temporal protocol.
+# Contexts and ports use transactions from strictly earlier minutes.
 seed: 42
 data:
   source: data/raw/HI-Small_Trans.csv

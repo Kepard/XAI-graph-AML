@@ -24,7 +24,7 @@ def test_neo4j_roundtrip_idempotency_and_provenance(transactions):
                        sum(COUNT { (t)-[:TO]->(:Account) }) AS received,
                        COUNT { (:Account {dataset_id: $id})-[:HELD_AT]->(:Bank) } AS held
             """, id=dataset_id)[0]
-            # Deux virements parallèles A→B restent deux nœuds distincts.
+            # Parallel transfers A→B remain distinct nodes.
             assert counts == {"transactions": 4, "sent": 4, "received": 4, "held": 3}
 
             store.save_explanation({
@@ -40,7 +40,7 @@ def test_neo4j_roundtrip_idempotency_and_provenance(transactions):
             saved = store.fetch_explanation(dataset_id + ":explanation")
             assert saved["target_tx_id"] == "fixture:0"
             assert saved["selected_tx_ids"] == ["fixture:1"]
-            with pytest.raises(ValueError, match="absente"):
+            with pytest.raises(ValueError, match="absent from Neo4j"):
                 store.save_explanation({"id": "x", "dataset_id": dataset_id,
                                         "target_tx_id": "missing", "selected_tx_ids": [],
                                         "metrics": {}})
@@ -51,10 +51,10 @@ def test_neo4j_roundtrip_idempotency_and_provenance(transactions):
             store.import_patterns([pattern])
             store.import_patterns([pattern])
             assert store.fetch_patterns(dataset_id) == [pattern]
-            with pytest.raises(ValueError, match="absente"):
+            with pytest.raises(ValueError, match="absent from Neo4j"):
                 store.import_patterns([{**pattern, "id": "p:1", "tx_ids": ["missing"]}])
         finally:
-            # Nettoyage limité à l'identifiant aléatoire créé par CE test.
+            # Clean up only this test's randomly generated dataset ID.
             store.delete_dataset(dataset_id)
             left = store.query("MATCH (n) WHERE n.dataset_id = $id OR n.id = $id "
                                "RETURN count(n) AS n", id=dataset_id)[0]["n"]

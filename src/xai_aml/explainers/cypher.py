@@ -1,22 +1,15 @@
-"""E1 et E2 : explications extraites du graphe par des requêtes Cypher, sans le modèle.
+"""Extract E1 and E2 from the graph with Cypher, without querying the model.
 
-- **E1, voisinage immédiat** : les k transactions antérieures les plus récentes des deux
-  comptes de la cible (envoyées ou reçues), égalités départagées par `tx_id`.
-- **E2, chemins temporels** : des chemins d'horodatage croissant qui aboutissent à la
-  cible, par ordre de priorité :
-  0. cycles v⇝u de 1 à 3 transactions, que la cible u→v referme ;
-  1. chaînes amont w→y→u de 2 transactions ;
-  2. chaînes amont y→u d'une transaction.
+E1 takes the k most recent earlier transfers of the target accounts and
+breaks ties by tx_id. E2 prioritizes cycles v⇝u of one to three transfers
+that close with u→v, then upstream chains w→y→u, then individual inbound
+transfers y→u. Within each family, prioritize the latest end time, then
+shorter paths and transaction IDs. Add a path only if every new
+transaction fits in the remaining budget.
 
-  Dans chaque catégorie, le chemin dont la dernière transaction est la plus récente passe
-  en premier (puis le plus court, puis l'ordre des identifiants). Un chemin n'est ajouté
-  que si ses nouvelles transactions tiennent en entier dans le budget restant : E2 peut
-  être plus petite que k, ou vide.
-
-Comme pour les descripteurs, seules les transactions d'une minute strictement antérieure
-sont visibles. Les deux sélections tiennent donc dans le contexte strict à deux sauts du
-GNN. Les fonctions `reference_*` refont les mêmes sélections en Python sur un ensemble de
-transactions : contrôle croisé de Cypher et recalcul après une perturbation du graphe.
+Use minutes strictly before the target so all selections fit within
+the strict two-hop context. The reference functions independently check
+Cypher and recompute candidates after graph perturbations.
 """
 
 import time
@@ -64,7 +57,7 @@ RETURN t.tx_id AS tx_id, chosen.ids AS selection, chosen.kinds AS units,
 
 
 def cypher_candidates(store, dataset_id, tx_ids, k, batch_size=100):
-    """E1 et E2 de chaque transaction, et temps cumulé (secondes) par requête."""
+    """Get E1 and E2 for each transaction and cumulative seconds by query."""
     tx_ids = list(tx_ids)
     out = {tx_id: {} for tx_id in tx_ids}
     seconds = {"E1": 0.0, "E2": 0.0}
@@ -83,9 +76,9 @@ def cypher_candidates(store, dataset_id, tx_ids, k, batch_size=100):
                                                                  "available")}
     missing = [tx_id for tx_id, found in out.items() if "E1" not in found]
     if missing:
-        raise ValueError(f"Transactions absentes de Neo4j : {missing[:3]}.")
+        raise ValueError(f"Transactions missing from Neo4j: {missing[:3]}.")
     for found in out.values():
-        # Sans aucun chemin, la sous-requête ne renvoie pas de ligne pour la cible.
+        # The subquery omits targets with no paths.
         found.setdefault("E2", {"selection": [], "units": [], "available": [0, 0, 0]})
     return out, seconds
 
@@ -122,7 +115,7 @@ def _walks(source, target, timestamp, start, end, length):
 
 
 def reference_paths(source, target, timestamp, tx_ids, position, k):
-    """E2 en Python : sélection, catégories des chemins retenus, chemins disponibles."""
+    """Compute the E2 selection, chosen path types, and available paths in Python."""
     source, target, timestamp = map(np.asarray, (source, target, timestamp))
     u, v, limit = source[position], target[position], timestamp[position]
     before = np.flatnonzero(timestamp < limit)

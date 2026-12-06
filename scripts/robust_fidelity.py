@@ -1,11 +1,9 @@
-"""Fidélité robuste des explications de l'itération 5 (7a).
+"""Evaluate robust fidelity of the iteration 5 explanations (7a).
 
-Les explications à k = 5 et G* sont relues dans `explanations.parquet`, sans nouvelle
-recherche. Pour chacune, on vérifie d'abord que la fidélité classique recalculée redonne
-celle de l'itération 5. On mesure ensuite la fidélité robuste de Zheng et al.
-(ICLR 2024), qui ne perturbe qu'une petite part du graphe :
-- Fid+ : chaque élément de l'explication est défait avec la probabilité α₁ ;
-- Fid− : chaque autre transaction est gardée avec la probabilité α₂.
+Load k = 5 and G* explanations from explanations.parquet. Verify their
+classical fidelity and then apply Zheng et al.'s robust metric.
+Undo each selected item with probability alpha_plus for Fid+ and keep
+each unselected transaction with probability alpha_minus for Fid−.
 """
 
 import argparse
@@ -33,7 +31,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/iter7.yaml")
     parser.add_argument("--limit", type=int, default=None,
-                        help="Essai rapide : seulement les N premières cibles de chaque modèle")
+                        help="Quick check: use only the first N targets per model")
     args = parser.parse_args()
     config = load_config(args.config)
     rcfg, gcfg = config["robust"], config["explanation"]["guided"]
@@ -67,7 +65,7 @@ def main():
                                                   setting.evaluation, contradict)[0]
                 for key, column in CLASSICAL.items():
                     if abs(classical[key] - getattr(r, column)) > tolerance:
-                        raise AssertionError(f"Fidélité classique ≠ itération 5 : {name} "
+                        raise AssertionError(f"Classical fidelity differs from iteration 5: {name} "
                                              f"{r.strategy} {tx} ({key}).")
                 rng = np.random.default_rng([config["seed"], code, setting.edge_of[tx],
                                              strategies.index(r.strategy)])
@@ -83,15 +81,15 @@ def main():
                                    for k in ROBUST_KEYS if hasattr(r, f"random_{k}")},
                                 **{f"robust_{k}": v for k, v in measured.items()
                                    if k not in ("p_original", "logit_original")}})
-        print(f"{name} : {rows.tx_id.nunique()} cibles, {len(rows)} explications, "
+        print(f"{name}: {rows.tx_id.nunique()} targets, {len(rows)} explanations, "
               f"{time.perf_counter() - started:.0f} s", flush=True)
     if state_fingerprint(setting.model) != setting.fingerprint:
-        raise AssertionError("Les paramètres de M2 ont changé pendant la mesure.")
+        raise AssertionError("M2 parameters changed during the evaluation.")
     pd.DataFrame(records).to_parquet(out / "robust.parquet", index=False)
     write_json(out / "robust_run.json", {
         "explanations": len(records), "settings": rcfg, "seconds": time.perf_counter() - started,
         "checks": {"classical_fidelity_reproduced": len(records), "model_unchanged": True}})
-    print(f"{len(records)} explications ; fidélité classique reproduite ; sorties dans {out}")
+    print(f"{len(records)} explanations. Classical fidelity reproduced. Output: {out}")
 
 
 if __name__ == "__main__":

@@ -1,9 +1,8 @@
-"""Comparer des fenêtres candidates avant tout entraînement.
+"""Compare candidate windows before training.
 
-Pour chaque fenêtre : volume, positifs par partition et par motif, taux de
-rattachement de la vérité terrain et couverture des contextes à L sauts selon
-le plafond de taille et la règle temporelle (`context_rules`). Aucune donnée
-n'est écrite dans Neo4j.
+Report volume, positives by split and pattern, ground-truth matching,
+and hop-context coverage by size cutoff and temporal rule. This study
+does not write to Neo4j.
 """
 
 import argparse
@@ -33,11 +32,11 @@ def boundaries_for(window, fractions):
 
 
 def context_sizes(df, split, hops, cap, negatives, rng, rules, attempts=None):
-    """Taille exacte du contexte (ou > cap) pour les positifs et des négatifs tirés.
+    """Compute context sizes or record cutoff violations for positives and sampled negatives.
 
-    Pour chaque règle temporelle : tailles par classe. En rétrospectif, part des arêtes du
-    contexte postérieures à la cible ou de la même minute. Pour les positifs de motif,
-    transactions du même motif présentes dans le contexte.
+    For each rule, keep sizes by class. In retrospective mode measure
+    later and same-minute context edges. For pattern positives, count
+    other members of the same pattern present in context.
     """
     part = df[df.split.isin(VISIBLE[split])].reset_index(drop=True)
     codes, accounts = pd.factorize(pd.concat([part.source, part.target], ignore_index=True))
@@ -91,7 +90,7 @@ def coverage(sizes, caps):
 
 
 def temporal_profile(result):
-    """Résumé des mesures temporelles d'une règle (contextes sous le plus grand plafond)."""
+    """Summarize context measurements for a rule at the largest size cutoff."""
     def mean(values):
         return float(np.mean(values)) if values else None
     pattern = np.array(result["pattern"], dtype=float).reshape(-1, 2)
@@ -108,7 +107,7 @@ def temporal_profile(result):
 
 
 def global_match(path, lines, digest):
-    """Rattachement sur toute la source : les lignes de motif sont toutes illicites."""
+    """Match pattern lines against the full source and verify that matches are illicit."""
     parts = [chunk[chunk["Is Laundering"] == "1"]
              for chunk in pd.read_csv(path, dtype=str, chunksize=500_000)]
     raw = pd.concat(parts, ignore_index=True)
@@ -155,8 +154,8 @@ def study(window, config, lines, attempts, digest, rng):
 
 def table(results, caps):
     cap = caps[0]
-    header = ("| Fenêtre | Contexte | Transactions | Positifs (train / val / test) | "
-              f"Rattachement | Positifs test exclus > {cap} | Négatifs test exclus > {cap} | "
+    header = ("| Window | Context | Transactions | Positives (train / val / test) | "
+              f"Pattern matches | Excluded test positives > {cap} | Excluded test negatives > {cap} | "
               "Motifs en test |")
     rows = [header, "|" + "---|" * 8]
     for r in results:
@@ -178,12 +177,12 @@ def table(results, caps):
 
 
 def temporal_table(results):
-    """Effet de la règle temporelle sur les contextes de test (plus grand plafond)."""
+    """Summarize temporal rules on test contexts within the largest cutoff."""
     def pct(value):
         return "—" if value is None else f"{value:.0%}"
-    header = ("| Fenêtre | Contexte | Taille médiane + / − | Part postérieure + / − | "
-              "Part même minute + / − | Positifs de motif avec ≥ 1 transaction du motif | "
-              "Transactions du motif (médiane) | dont postérieures |")
+    header = ("| Window | Context | Median size + / − | Share of future transactions + / − | "
+              "Same-minute share + / − | Pattern positives with at least one visible pattern member | "
+              "Pattern transactions (median) | share occurring later |")
     rows = [header, "|" + "---|" * 8]
     for r in results:
         for rule, m in r["splits"]["test"]["contexts"].items():
@@ -210,15 +209,15 @@ def main():
     digest = file_sha256(ROOT / config["source"])
     lines, attempts = read_patterns(ROOT / config["patterns"])
     overall = global_match(ROOT / config["source"], lines, digest)
-    print(f"Rattachement global : {overall['matched']} / {overall['lines_total']} lignes, "
-          f"{overall['positives_unclassified']} positifs hors motif sur "
+    print(f"Pattern matches in the full dataset: {overall['matched']} / {overall['lines_total']} lines, "
+          f"{overall['positives_unclassified']} positives outside patterns out of "
           f"{overall['positives_in_window']}", flush=True)
     results = []
     for window in config["windows"]:
         result = study(window, config, lines, attempts, digest, rng)
         results.append(result)
         print(f"{window['name']}: {result['transactions']:,} transactions, "
-              f"{result['positive']} positifs, {result['seconds']:.0f} s", flush=True)
+              f"{result['positive']} positives, {result['seconds']:.0f} s", flush=True)
     out = ROOT / config["output"]
     out.mkdir(parents=True, exist_ok=True)
     markdown = table(results, config["context_caps"])

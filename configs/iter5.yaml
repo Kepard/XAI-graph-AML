@@ -1,8 +1,8 @@
-# Itération 5 : explication guidée et budget k (modèles de l'itération 3, cohorte et
-# stratégies de l'itération 4, données de l'itération 2). Protocole fixé avant tout
-# résultat.
+# Iteration 5 varies the budget and evaluates guided search. Reuse models from
+# iteration 3, the cohort and strategies from iteration 4, and iteration 2 data.
+# This protocol was fixed before measuring results.
 seed: 42
-# Nom des explications dans Neo4j ; non-régression contre l'itération 4 (k = 5).
+# Neo4j explanation run name and iteration 4 comparison at k = 5.
 run: iter5
 regression: outputs/iter4/explanations.parquet
 data:
@@ -22,24 +22,24 @@ descriptors: outputs/iter3/descriptors.parquet
 cohort:
   false_alerts: 50
 explanation:
-  # Budget en éléments : transactions, groupes d'attributs et propriétés d'absence.
+  # The budget counts transactions, feature groups, and absences.
   budgets: [1, 3, 5, 10, 20]
-  # Stabilité mesurée à ce budget seulement (et pour G*), à cause du coût.
+  # Measure stability only at this budget and for G* to limit the cost.
   stability_budget: 5
   random_repeats: 10
   path_cap: 1000
-  # Lignes de train : les unes pour la recherche, les autres (disjointes) pour évaluer.
+  # Use disjoint sets of training rows for search and evaluation.
   donors: {search: 10, evaluation: 10}
-  # La transaction fictive qui contredit une absence est datée de t − Δ, Δ étant le délai
-  # médian, sur le train, depuis la dernière transaction de l'émetteur (ou du destinataire).
+  # Contradict an absence with a synthetic transaction at t − Δ, where Δ is
+  # the median training time since the sender's or recipient's previous transfer.
   absence_delay: train_median
   guided:
-    # Candidates : unités nommées, transactions isolées les mieux notées seules, et pour
-    # G-complète les groupes d'attributs et les absences vraies pour la cible.
+    # Candidates include named groups and the best individual transactions.
+    # G-full (stored as G-complète) adds feature groups and absences that hold.
     single_transactions: 15
     cycles: 5
     chains: 5
-    # G* : arrêt dès que l'explication seule garde 90 % du score initial.
+    # G* stops when the explanation alone preserves 90% of the original score.
     sufficiency: 0.9
     max_budget: 20
   perturbation: {fraction: 0.05, repeats: 3}

@@ -95,5 +95,5 @@ def test_empty_and_full_context_have_expected_metric_boundaries(context, config)
 
 def test_pg_requires_frozen_predictor(context, config):
     model = MultiGIN(context.edge_attr.shape[1], config["model"]).eval()
-    with pytest.raises(ValueError, match="Figer"):
+    with pytest.raises(ValueError, match="Freeze the detector"):
         TransactionPGExplainer(epochs=1).fit_step(0, model, context)

@@ -1,12 +1,10 @@
-"""Apprendre une règle de guidage sur les descripteurs locaux et la confronter aux mesures.
+"""Train and evaluate a local explanation selection rule.
 
-Pour chaque modèle, deux arbres de profondeur ≤ 3 (voir `xai_aml.guidance`) :
-1. citer la structure ? (le contexte incrimine-t-il la cible ?) ;
-2. voisins (E1) ou chemins (E2) ? (meilleur gain J à attributs fixes, k = 5).
-
-Évaluation sur le week-end (itération 5) en validation croisée répétée, contre la classe
-majoritaire, toujours E1 (meilleure stratégie fixe), toujours E2, l'oracle et la recherche
-G-structure. Puis transfert à la fenêtre des jours ouvrés (6a), si elle est disponible.
+Fit two trees of depth at most three for each model. Predict whether
+context raises suspicion, then choose between E1 neighbors and E2 paths
+by fixed-feature J at k = 5. Use repeated cross-validation on the weekend
+and compare against the majority label, always E1, always E2, an oracle,
+and G-structure. Evaluate weekday transfer when the data is available.
 """
 
 import argparse
@@ -14,6 +12,7 @@ import time
 
 import numpy as np
 import pandas as pd
+from explanation_report import display_name
 
 from xai_aml.common import ROOT, load_config, write_json
 from xai_aml.explanation_quality import bootstrap_ci
@@ -26,7 +25,7 @@ def load_cases(source, budget):
     descriptors = pd.read_parquet(ROOT / source["descriptors"]).set_index("tx_id")
     target_only = None
     if "target_only" in source:
-        # Itération 4 : log-odds sans contexte = log-odds − baisse due au retrait du contexte.
+        # Subtract the context removal drop from full log-odds to get the target-only score.
         e5 = pd.read_parquet(ROOT / source["target_only"])
         e5 = e5[e5.strategy == "E5"].set_index(["model", "tx_id"])
         target_only = e5.logit_original - e5.structure_drop_logit
@@ -82,7 +81,7 @@ def question_two(cases, cfg, seed, rng):
 
 
 def neighbourhood_correctness(cases, vote, cfg, rng):
-    """Justesse de E1 selon que le contexte incrimine (mesuré, puis selon la règle)."""
+    """Compare E1 correctness by measured or predicted effect of context."""
     mask = (cases.mates_context > 0) & cases.recall_E1.notna()
     out = {}
     for name, split in (("mesuré", cases.incriminates == 1),
@@ -96,7 +95,7 @@ def neighbourhood_correctness(cases, vote, cfg, rng):
 
 
 def transfer(train, test, cfg, seed, rng):
-    """Arbres appris sur tout `train`, appliqués à `test` (autre fenêtre, autres modèles)."""
+    """Fit trees on all of train and apply them to test from a different window."""
     out = {}
     if learnable(train.incriminates, cfg):
         model = fit_rule(train, "incriminates", cfg, seed)
@@ -127,53 +126,53 @@ def fmt(stat, digits=2, count=False):
 
 
 def markdown(report):
-    lines = ["# Règle de guidage (itération 6c)", ""]
+    lines = ["# Explanation selection rule (iteration 6c)", ""]
     for window, models in report["windows"].items():
-        lines += [f"## {window}", ""]
+        lines += [f"## {display_name(window)}", ""]
         for model, r in models.items():
             q1, q2 = r["question 1"], r["question 2"]
             lines += [f"### {model}", "",
-                      f"- Question 1 (citer la structure ?) : {q1['targets']} cibles, contexte "
-                      f"incriminant pour {q1['incriminating_share']:.0%}."]
+                      f"- Question 1 (show transactions?) covers {q1['targets']} targets. Context "
+                      f"raises suspicion in {q1['incriminating_share']:.0%}."]
             if q1["learnable"]:
-                lines.append(f"  Exactitude équilibrée hors pli : {fmt(q1['balanced_accuracy'])}"
-                             " (classe majoritaire : 0,5).")
+                lines.append(f"  Out-of-fold balanced accuracy: {fmt(q1['balanced_accuracy'])}"
+                             " (majority class baseline: 0.5).")
             else:
-                lines.append("  Règle non apprise : trop peu de cibles dans une classe.")
-            lines.append(f"- Question 2 (voisins ou chemins ?) : {q2['targets']} cibles.")
+                lines.append("  Too few targets in one class to fit a rule.")
+            lines.append(f"- Question 2 (neighbors or paths?) covers {q2['targets']} targets.")
             if q2.get("learnable"):
-                lines += [f"  Part où E2 est meilleure : {q2['E2_share']:.0%} ; exactitude "
-                          f"équilibrée : {fmt(q2['balanced_accuracy'])}.", "",
-                          "| Choix | J à attributs fixes |", "|---|---:|"]
-                lines += [f"| {name} | {fmt(stat)} |" for name, stat in q2["J"].items()]
-                lines += ["", "| Différence | J |", "|---|---:|"]
-                lines += [f"| {name} | {fmt(stat)} |" for name, stat in q2["J_difference"].items()]
+                lines += [f"  E2 is better in {q2['E2_share']:.0%} of cases. Balanced "
+                          f"accuracy is {fmt(q2['balanced_accuracy'])}.", "",
+                          "| Strategy | Fixed-feature J |", "|---|---:|"]
+                lines += [f"| {display_name(name)} | {fmt(stat)} |" for name, stat in q2["J"].items()]
+                lines += ["", "| Difference | J |", "|---|---:|"]
+                lines += [f"| {display_name(name)} | {fmt(stat)} |" for name, stat in q2["J_difference"].items()]
                 rc = q2["recall"]
-                lines += ["", f"Rappel du motif ({rc['targets']} cibles avec partenaire visible) :"
-                          f" règle {fmt(rc['rule'])}, E1 {fmt(rc['E1'])}, différence "
+                lines += ["", f"Pattern recall ({rc['targets']} targets with a visible pattern member) :"
+                          f" rule {fmt(rc['rule'])}, E1 {fmt(rc['E1'])}, difference "
                           f"{fmt(rc['rule - E1'])}."]
             else:
-                lines.append("  Règle non apprise : trop peu de cibles dans une classe.")
+                lines.append("  Too few targets in one class to fit a rule.")
             for name, split in r["neighbourhood_correctness"].items():
-                lines.append(f"- Rappel de E1 ({name}) : contexte incriminant "
-                             f"{fmt(split['incrimine'], count=True)}, à décharge "
+                lines.append(f"- E1 recall ({display_name(name)}): context raises suspicion "
+                             f"{fmt(split['incrimine'], count=True)}, lowers suspicion "
                              f"{fmt(split['à décharge'], count=True)}.")
             for question, text in r["trees"].items():
-                lines += ["", f"Arbre, {question} :", "", "```", text.rstrip(), "```"]
+                lines += ["", f"Tree for {display_name(question)}", "", "```", text.rstrip(), "```"]
             lines.append("")
     if report.get("transfer"):
-        lines += ["## Transfert : appris sur le week-end, appliqué aux jours ouvrés", ""]
+        lines += ["## Transfer from weekend training to weekday evaluation", ""]
         for model, r in report["transfer"].items():
             if "question 1" in r:
-                lines.append(f"- {model}, question 1 : exactitude équilibrée "
-                             f"{fmt(r['question 1']['balanced_accuracy'])} sur "
-                             f"{r['question 1']['targets']} cibles.")
+                lines.append(f"- {model}, question 1, balanced accuracy "
+                             f"{fmt(r['question 1']['balanced_accuracy'])} across "
+                             f"{r['question 1']['targets']} targets.")
             if "question 2" in r:
-                lines.append(f"- {model}, question 2 : J règle − E1 "
-                             f"{fmt(r['question 2']['rule - E1'])}, oracle − règle "
+                lines.append(f"- {model}, question 2, rule J minus E1 "
+                             f"{fmt(r['question 2']['rule - E1'])}, oracle minus rule "
                              f"{fmt(r['question 2']['oracle - rule'])}.")
-    lines += ["", f"Coût : un arbre prédit en {report['cost']['tree_microseconds']:.0f} µs ; "
-              f"G-structure médiane {1000 * report['cost']['G-structure_seconds']:.0f} ms."]
+    lines += ["", f"Tree prediction takes {report['cost']['tree_microseconds']:.0f} µs. "
+              f"Median G-structure cost: {1000 * report['cost']['G-structure_seconds']:.0f} ms."]
     return "\n".join(lines) + "\n"
 
 

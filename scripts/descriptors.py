@@ -1,9 +1,9 @@
-"""Décrire le voisinage local d'un échantillon de transactions, en Cypher.
+"""Describe the sample's local transaction neighborhoods using Cypher.
 
-Échantillon : tous les positifs et des négatifs tirés par partition. Les descripteurs
-(degrés, contreparties, virements parallèles, cycles, chemins amont) sont calculés par
-Neo4j sur les transactions strictement antérieures, contrôlés par un recalcul pandas,
-puis résumés par classe et par motif. Le coût des requêtes est mesuré.
+Sample all positives and a random set of negatives per split. Compute
+degrees, distinct counterparties, parallel transfers, cycles, and upstream
+paths from strictly earlier transactions. Verify against pandas, summarize
+by class and pattern, and measure query cost.
 """
 
 import argparse
@@ -13,6 +13,7 @@ import platform
 import numpy as np
 import pandas as pd
 import torch
+from explanation_report import display_name
 
 from xai_aml.common import ROOT, load_config, write_json
 from xai_aml.data import ContextIndex, check_temporal
@@ -35,7 +36,7 @@ def choose_sample(frame, negatives, rng):
 
 
 def context_edges(folder, sample, config, temporal):
-    """Transactions du contexte du modèle, hors cible (NaN au-delà du plafond)."""
+    """Count context transactions excluding the target, returning NaN above the cutoff."""
     sizes = {}
     for split in SPLITS:
         graph = torch.load(folder / f"{split}.pt", weights_only=False)
@@ -70,20 +71,20 @@ def summarize(data, cap):
 
 
 def table(summary):
-    header = ("| Groupe | n | Degré sortant émetteur | Degré entrant destinataire | "
-              "Contreparties émetteur / destinataire | Parallèle ≥ 1 | Cycle ≥ 1 | "
-              "Chemin amont ≥ 1 | Contexte | Contexte > plafond |")
+    header = ("| Group | n | Sender out-degree | Recipient in-degree | "
+              "Sender / recipient counterparties | Prior parallel transfer ≥ 1 | Cycle ≥ 1 | "
+              "Upstream path ≥ 1 | Context | Context above cutoff |")
     rows = [header, "|" + "---|" * 10]
     for group, s in summary.items():
         m = s["median"]
         context = "—" if np.isnan(m["context_edges"]) else f"{m['context_edges']:.0f}"
         rows.append(
-            f"| {group} | {s['n']} | {m['src_out']:.0f} | {m['dst_in']:.0f} | "
+            f"| {display_name(group)} | {s['n']} | {m['src_out']:.0f} | {m['dst_in']:.0f} | "
             f"{m['src_counterparties']:.0f} / {m['dst_counterparties']:.0f} | "
             f"{s['share_nonzero']['parallel']:.0%} | {s['share_any_cycle']:.0%} | "
             f"{s['share_nonzero']['upstream_paths_2']:.0%} | {context} | "
             f"{s['context_excluded']:.0%} |")
-    return "\n".join(rows) + "\n\nValeurs médianes, sauf les parts (%)."
+    return "\n".join(rows) + "\n\nValues are medians except for percentage columns."
 
 
 def main():
@@ -98,18 +99,18 @@ def main():
     temporal = check_temporal(manifest, config)
     frame = pd.read_parquet(folder / "transactions.parquet")
     sample = choose_sample(frame, cfg["negatives_per_split"], np.random.default_rng(config["seed"]))
-    print(f"Échantillon : {len(sample)} transactions, {int(sample.label.sum())} positifs",
+    print(f"Sample: {len(sample)} transactions, including {int(sample.label.sum())} positives",
           flush=True)
     with Neo4jStore() as store:
         values, seconds = local_descriptors(store, manifest["dataset_id"], sample.tx_id,
                                             cfg["batch_size"], cfg["path_cap"])
         data = sample.merge(values, on="tx_id", validate="one_to_one")
-        # Contrôle indépendant : les degrés Cypher doivent égaler le recalcul pandas.
+        # Independently verify Cypher degree features against pandas.
         reference = reference_descriptors(frame, data.tx_id)
         mismatched = (data[DEGREES + RECENCY].to_numpy()
                       != reference[DEGREES + RECENCY].to_numpy()).any(axis=1)
         if mismatched.any():
-            raise AssertionError(f"{mismatched.sum()} transactions : degrés ou récence Cypher ≠ pandas.")
+            raise AssertionError(f"Cypher and pandas degrees or recency differ on {mismatched.sum()} transactions.")
         load = data.dst_out + data.src_in
         cases = {"le plus connecté": data.tx_id[load.idxmax()],
                  "médian": data.tx_id[(load - load.median()).abs().idxmin()]}

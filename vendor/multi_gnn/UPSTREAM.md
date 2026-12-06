@@ -1,29 +1,35 @@
-# Sources IBM réutilisées
+# IBM Multi-GNN provenance
 
-- Dépôt : https://github.com/IBM/Multi-GNN
-- Commit figé : `252b0252afca109d1d216c411c59ff70753b25fc` (13 février 2024).
-- Licence : Apache 2.0, conservée dans `LICENSE`.
-- `models.py` et `data_util.py` sont des copies non modifiées.
+- Upstream [IBM/Multi-GNN](https://github.com/IBM/Multi-GNN)
+- Pinned commit `252b0252afca109d1d216c411c59ff70753b25fc` (February 13, 2024)
+- Apache 2.0 [license](LICENSE)
+- `models.py` and `data_util.py` are unmodified upstream copies.
 
-Le prototype réutilise `GINe`, les ports de `GraphData.add_ports()` et la conversion
-`to_hetero(..., aggr="mean")` employée par IBM pour la propagation inverse.
-Il ne reprend pas l'orchestration W&B ni l'intégralité du pipeline d'entraînement.
+The prototype uses `GINe`, `GraphData.add_ports()`, and IBM's
+`to_hetero(..., aggr="mean")` conversion for reverse message passing.
+The project provides its own training pipeline and excludes upstream
+Weights & Biases orchestration.
 
-Adaptations situées dans `src/xai_aml/` :
+## Project adaptations
 
-- lecture des données via Neo4j et traçabilité des transactions ;
-- catégories encodées en one-hot, montants/ports en `log1p`, normalisation sur train ;
-- contextes exacts à deux sauts, disjoints par transaction, avec repères ego propres ;
-- attributs inverses copiés avant échange des ports, sans alias avec les originaux ;
-- accès aux embeddings avant le classifieur par un hook, sans modifier le modèle ;
-- même masque pour les messages originaux et inverses d'une transaction ;
-- en protocole `strict` (`data.temporal`), ports recalculés par `strict_ports` : même
-  définition (rang de première apparition du voisin), mais les voisins apparus dans la
-  même minute partagent un port et aucune transaction postérieure n'intervient. Le tri
-  instable d'`add_ports()` ordonne ces égalités arbitrairement, et cet ordre change quand
-  des transactions sont ajoutées ensuite. En protocole rétrospectif, `add_ports()` reste
-  utilisé tel quel.
+- Load data through Neo4j and retain transaction identifiers for traceability.
+- One-hot encode categories, apply `log1p` to amounts and ports, and fit
+  normalization on the training data.
+- Build exact two-hop contexts as disjoint graphs per transaction,
+  with separate ego markers.
+- Copy reverse attributes before swapping ports so the reverse and
+  original attributes do not alias.
+- Capture embeddings before the classifier with a hook.
+- Apply the same explanation mask to the forward and reverse messages of
+  a transaction.
+- With `data.temporal: strict`, recalculate ports using `strict_ports`.
+  Ports still represent the order in which neighbors first appear.
+  Neighbors first seen in the same minute share a port, and only earlier
+  minutes count. The unstable sort in `add_ports()` orders ties
+  arbitrarily, and adding later transactions can change that order.
+  The retrospective protocol uses `add_ports()` directly.
 
-L'adaptation PGExplainer réutilise l'implémentation de PyTorch Geometric **2.6.1**
-(MLP, relaxation Concrete, température, perte et régularisations). Sa boucle est
-adaptée à une cible transaction et à la propagation hétérogène de Multi-GIN.
+All adaptations are in [src/xai_aml](../../src/xai_aml/). The PGExplainer
+adapter reuses PyTorch Geometric 2.6.1's MLP, Concrete relaxation,
+temperature, loss, and regularizers. Its loop targets a transaction and
+handles Multi-GIN's heterogeneous message passing.

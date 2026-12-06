@@ -1,9 +1,8 @@
-"""M0 : règles de détection lisibles, écrites sur les descripteurs Cypher.
+"""Score a transaction with five interpretable Cypher-based detection rules.
 
-Cinq règles binaires ; le score d'une transaction est le nombre de règles déclenchées
-(0 à 5). L'explication est intrinsèque : la liste des règles déclenchées. La même règle
-s'écrit comme une seule requête Cypher (`rule_query`), qui réutilise les expressions des
-descripteurs.
+The score is the number of rules that hold (0–5). The explanation is
+those rules. rule_query expresses the complete score using the shared
+Cypher descriptor expressions.
 """
 
 import pandas as pd
@@ -11,11 +10,11 @@ import pandas as pd
 from xai_aml.descriptors import CYCLES, EXPRESSIONS, TARGET
 
 RULES = {
-    "fan_out": "éventail sortant : l'émetteur a déjà payé au moins d1 comptes distincts",
-    "fan_in": "éventail entrant : le destinataire a déjà reçu d'au moins d2 comptes distincts",
-    "new_relation": "relation nouvelle : aucun virement antérieur de u vers v",
-    "upstream_chain": "chaîne amont : au moins un chemin w→y→u antérieur",
-    "cycle": "cycle : la transaction ferme un cycle de 2 à 4 virements antérieurs",
+    "fan_out": "Fan-out: the sender has paid at least d1 distinct accounts",
+    "fan_in": "Fan-in: the recipient has received funds from at least d2 distinct accounts",
+    "new_relation": "New relationship: no prior transfer from u to v",
+    "upstream_chain": "Upstream chain: at least one earlier w→y→u path",
+    "cycle": "Cycle: the transaction closes a cycle of two to four transfers",
 }
 
 
@@ -45,7 +44,7 @@ def rule_score(descriptors, thresholds):
 
 
 def rule_query(thresholds):
-    """Requête Cypher autonome : score M0 de chaque transaction de `$ids`."""
+    """Build a standalone Cypher query that scores each transaction in $ids."""
     needed = ["src_counterparties", "dst_counterparties", "parallel", "upstream_paths_2",
               *CYCLES]
     computed = ",\n     ".join(f"{EXPRESSIONS[name]} AS {name}" for name in needed)

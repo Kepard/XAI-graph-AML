@@ -1,6 +1,6 @@
-# Effet de la règle temporelle sur les contextes : mesures seulement, aucun entraînement.
-# retrospective : tout le graphe visible de la partition (prototype) ;
-# strict : minutes strictement antérieures à la cible ; inclusive : même minute comprise.
+# Measure how temporal rules affect contexts without training.
+# Retrospective uses the whole graph visible in the split.
+# Strict uses earlier minutes only. Inclusive includes the target minute.
 seed: 42
 source: data/raw/HI-Small_Trans.csv
 patterns: data/raw/HI-Small_Patterns.txt

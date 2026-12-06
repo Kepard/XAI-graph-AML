@@ -1,11 +1,9 @@
-"""E5 : expliquer par les attributs propres de la transaction cible.
+"""Explain a target with its transaction attributes (E5).
 
-Les attributs encodés de la cible forment cinq groupes : heure, montant, ports, devise
-et format de paiement. Retirer un groupe, c'est remplacer ses colonnes par celles de
-transactions de train tirées une fois pour toutes, puis faire la moyenne des scores
-obtenus : on évite ainsi des valeurs jamais vues (un zéro partout, par exemple). Le
-contexte reste complet. L'explication est le groupe dont le retrait fait le plus baisser
-le score, mesuré en log-odds pour ne pas dépendre de l'échelle des probabilités.
+The five groups are time, amount, ports, currency, and format. Replace
+one group with feature values from sampled training transactions, then
+average the scores. Donors provide observed values with the context kept
+intact. Select the group with the largest log-odds drop.
 """
 
 import numpy as np
@@ -24,11 +22,11 @@ def _group(name):
         return "devise"
     if name.startswith("payment_format="):
         return "format"
-    raise ValueError(f"Attribut sans groupe : {name}.")
+    raise ValueError(f"Feature {name} has no group.")
 
 
 def attribute_groups(feature_names):
-    """Colonnes de chaque groupe ; chaque attribut appartient à un seul groupe."""
+    """Return the mutually exclusive feature columns for each group."""
     groups = {group: [] for group in GROUPS}
     for i, name in enumerate(feature_names):
         groups[_group(name)].append(i)
@@ -36,33 +34,33 @@ def attribute_groups(feature_names):
 
 
 def donor_rows(attributes, draws, rng):
-    """Lignes d'attributs de transactions de train, tirées sans remise."""
+    """Sample encoded training transaction rows without replacement."""
     attributes = np.asarray(attributes)
     return attributes[np.sort(rng.choice(len(attributes), draws, replace=False))]
 
 
 def replace_columns(row, donors, columns):
-    """Une copie de `row` par donneur, avec les colonnes `columns` du donneur."""
+    """Copy row for each donor and substitute the selected donor columns."""
     rows = np.repeat(np.asarray(row)[None], len(donors), axis=0)
     rows[:, columns] = np.asarray(donors)[:, columns]
     return rows
 
 
 def rank_groups(scorer, context, groups, donors, logit_original):
-    """Scores moyens après le retrait de chaque groupe, et groupes classés par baisse."""
+    """Return mean scores after replacing each group and rank groups by score drop."""
     row = context.edge_attr[int(context.target_pos)].numpy()
     blocks = [replace_columns(row, donors, columns) for columns in groups.values()]
     p, logit = scorer.score_attributes(context, np.concatenate(blocks))
     p, logit = p.reshape(len(groups), -1).mean(1), logit.reshape(len(groups), -1).mean(1)
     removed = {group: {"p": float(p[i]), "logit": float(logit[i])}
                for i, group in enumerate(groups)}
-    # Égalités départagées par l'ordre de GROUPS (tri stable).
+    # The stable sort breaks ties by GROUPS order.
     order = sorted(groups, key=lambda g: -(logit_original - removed[g]["logit"]))
     return order, removed
 
 
 def keep_only(scorer, context, groups, donors, kept):
-    """Scores moyens quand seuls les groupes `kept` restent ; tous retirés si vide."""
+    """Average scores with only the kept groups, replacing all groups when kept is empty."""
     row = context.edge_attr[int(context.target_pos)].numpy()
     columns = np.concatenate([c for g, c in groups.items() if g not in kept])
     p, logit = scorer.score_attributes(context, replace_columns(row, donors, columns))

@@ -1,20 +1,15 @@
-"""Expérience d'explication rejouable sur un autre graphe (itérations 5 et 6).
+"""Reusable explanation experiment for iterations 5 and 6.
 
-Pour une cohorte de transactions de test et des budgets k, on calcule les stratégies
-fixes (E0, E1, E2, E3 sur deux graines, E5, E1+E5) et la méthode guidée (G-structure,
-G-complète), puis G* (arrêt dès que l'explication seule garde 90 % du score). Toutes les
-explications sont évaluées avec les mêmes donneurs d'évaluation, distincts de ceux de la
-recherche.
+Run E0, E1, E2, E3 with two seeds, E5, E1+E5, and guided search
+(G-structure, G-full, and G*) on a test cohort across budgets. Use the same
+held-out evaluation donors for all strategies.
 
-- `prepare_setting` charge le graphe de test, les modèles, les seuils, PGExplainer, les
-  donneurs et la vérité terrain. Le graphe, la base Neo4j et les explicateurs peuvent
-  être substitués : c'est ainsi que l'itération 6b rejoue l'expérience sur un graphe
-  perturbé, modèles et explicateurs figés.
-- `explain_cohort` extrait E1, E2 et les unités nommées en Cypher, les contrôle contre
-  Python, puis explique chaque cible. En option : stabilité sous perturbation et
-  redondance (seconde explication disjointe de G-structure).
-- `save_and_check` enregistre des explications dans Neo4j et compare leur justesse
-  calculée en Cypher à celle calculée en Python.
+prepare_setting loads models, thresholds, graph, PGExplainer, donors, and
+ground truth. Iteration 6b substitutes a perturbed graph and smaller
+Neo4j dataset while reusing the predictors and explainer. explain_cohort
+extracts Cypher candidates, verifies them in Python, and evaluates each
+target, optionally checking stability and redundancy. save_and_check
+stores the results and cross-checks explanation correctness.
 """
 
 import json
@@ -55,7 +50,7 @@ def descriptors_path(config):
 
 
 def donor_sets(attributes, counts, seed):
-    """Lignes de train disjointes : recherche, puis évaluation."""
+    """Draw disjoint training rows for search and evaluation."""
     rng = np.random.default_rng(seed)
     chosen = rng.choice(len(attributes), counts["search"] + counts["evaluation"], replace=False)
     search, evaluation = np.sort(chosen[:counts["search"]]), np.sort(chosen[counts["search"]:])
@@ -63,7 +58,7 @@ def donor_sets(attributes, counts, seed):
 
 
 def absence_delays(config, folder):
-    """Délai médian (secondes) depuis la dernière transaction d'un compte, sur le train."""
+    """Estimate median elapsed seconds since each account's previous training transaction."""
     frame = pd.read_parquet(folder / "transactions.parquet")[["tx_id", "split"]]
     train = pd.read_parquet(descriptors_path(config)).merge(frame, on="tx_id")
     train = train[train.split == "train"]
@@ -72,14 +67,14 @@ def absence_delays(config, folder):
 
 
 def names_of(elements, ids):
-    """Noms comparables d'une explication à l'autre (identifiants de transactions)."""
+    """Return comparable evidence names using stable transaction IDs."""
     return ({ids[i] for i in elements.transactions} | set(elements.attributes)
             | set(elements.absences))
 
 
 @dataclass
 class Setting:
-    """Tout ce dont l'explication d'une cohorte a besoin, pour un graphe donné."""
+    """Data and models required to explain a cohort on one graph."""
     config: dict
     graph: object
     index: ContextIndex
@@ -113,11 +108,11 @@ class Setting:
 
 def prepare_setting(config, graph=None, dataset_id=None, explainers=None, pg_report=None,
                     descriptors=None, max_context_edges=None):
-    """Charge le graphe de test, les modèles et les ingrédients de l'explication.
+    """Load the test graph, models, and explanation inputs.
 
-    `graph`, `dataset_id`, `explainers` et `descriptors` remplacent ceux de la
-    configuration (graphe perturbé, base Neo4j réduite, PGExplainer figé, descripteurs
-    Cypher de la base réduite) ; `max_context_edges` relève le plafond des contextes.
+    Supplied settings can override the graph, Neo4j dataset, frozen explainers,
+    or Cypher descriptors. Use max_context_edges to raise the context cutoff
+    when rebuilding perturbed contexts.
     """
     resolve_models(config)
     cfg, pg_cfg = config["explanation"], config["explanation"]["pg"]
@@ -165,7 +160,7 @@ def prepare_setting(config, graph=None, dataset_id=None, explainers=None, pg_rep
 
 
 def contradiction_for(setting, context, tx):
-    """Transactions fictives qui contredisent les absences de la cible `tx` (itération 5)."""
+    """Construct synthetic transactions that contradict the target's absences."""
     encoder = setting.encoder
     numeric = encoder["numeric_features"].index("timestamp_hours")
     return Contradiction(context, int(setting.graph.timestamps[setting.edge_of[tx]]),
@@ -174,7 +169,7 @@ def contradiction_for(setting, context, tx):
 
 
 def fetch_candidates(setting, targets, contexts, budgets):
-    """E1, E2 (chaque budget) et unités nommées en Cypher, contrôlés contre Python."""
+    """Fetch E1, E2, and named units in Cypher and verify them against Python."""
     gcfg = setting.config["explanation"]["guided"]
     sizes = {tx: contexts[tx].num_edges for tx in targets}
     by_size = sorted(targets, key=sizes.get)
@@ -196,21 +191,21 @@ def fetch_candidates(setting, targets, contexts, budgets):
             expected = {"E1": reference_neighbours(*columns, ids, position, k),
                         "E2": reference_paths(*columns, ids, position, k)}
             if found[k][tx] != expected:
-                raise AssertionError(f"E1/E2 Cypher différents de Python ({tx}, k = {k}).")
+                raise AssertionError(f"Cypher and Python E1/E2 disagree for {tx} at k = {k}.")
         if units[tx] != reference_units(*columns, ids, position, gcfg["cycles"], gcfg["chains"]):
-            raise AssertionError(f"Unités Cypher différentes de Python pour {tx}.")
+            raise AssertionError(f"Cypher and Python units disagree for {tx}.")
     return found, cypher_seconds, units, {"units_seconds": units_seconds,
                                           "units_profiles": profiles}
 
 
 def explain_cohort(setting, cohort, budgets, stability=True, redundancy=None,
                    check_scores=True):
-    """Explique chaque cible de chaque modèle ; renvoie les lignes et un rapport de coût.
+    """Explain each target for each model and return result rows and costs.
 
-    `stability` : retrait de transactions licites hors explication, au budget de
-    stabilité. `redundancy` : seuil de la seconde explication disjointe de G-structure
-    (même budget), ou None. `check_scores` : le masque identité doit redonner le score
-    enregistré (faux sur un graphe perturbé, où le score change).
+    stability_k selects the stability budget. redundancy sets the threshold
+    for a second disjoint G-structure explanation at the same budget.
+    check_scores requires the identity mask to reproduce the saved score.
+    It is disabled for perturbed graphs, where the model score can change.
     """
     config = setting.config
     cfg, gcfg, pg_cfg = config["explanation"], config["explanation"]["guided"], \
@@ -223,28 +218,28 @@ def explain_cohort(setting, cohort, budgets, stability=True, redundancy=None,
     contexts = {tx: setting.index.context(edge_of[tx]) for tx in targets}
     missing = [tx for tx, c in contexts.items() if c is None]
     if missing:
-        raise ValueError(f"{len(missing)} contextes dépassent le plafond : {missing[:3]}.")
+        raise ValueError(f"{len(missing)} contexts exceed the cutoff, including {missing[:3]}.")
     found, cypher_seconds, units, units_report = fetch_candidates(setting, targets, contexts,
                                                                   budgets)
-    print(f"Cypher : E1/E2 {cypher_seconds}, unités {units_report['units_seconds']:.2f} s",
+    print(f"Cypher E1/E2: {cypher_seconds}, units: {units_report['units_seconds']:.2f} s",
           flush=True)
 
     m1 = next(s for s in setting.scorers.values() if isinstance(s, M1Scorer))
     for tx in targets:
         if m1.descriptors(contexts[tx]) != setting.descriptors.loc[tx, DESCRIPTORS].tolist():
-            raise AssertionError(f"Descripteurs recalculés différents de Cypher pour {tx}.")
+            raise AssertionError(f"Recomputed descriptors disagree with Cypher for {tx}.")
     if check_scores:
         for name, scorer in setting.scorers.items():
             tolerance = 1e-5 if isinstance(scorer, M2Scorer) else 1e-12
             for tx in cohort[name]:
                 got = scorer.score(contexts[tx], np.ones(contexts[tx].num_edges))[0][0]
                 if abs(got - setting.scores[name][tx]) > tolerance:
-                    raise AssertionError(f"{name} : masque identité ≠ score enregistré ({tx}).")
+                    raise AssertionError(f"{name}: the identity mask did not reproduce the saved score for {tx}.")
 
     model, explainers = setting.model, setting.explainers
 
     def selections(scorer, context, local, k, tx, cache):
-        """Explications de budget k : stratégies fixes et méthode guidée, avec leur coût."""
+        """Build fixed and guided explanations at budget k and report their cost."""
         n = context.num_edges - 1
         position = int(context.target_pos)
         out = {}
@@ -292,7 +287,7 @@ def explain_cohort(setting, cohort, budgets, stability=True, redundancy=None,
                 for v in ("G-structure", "G-complète")}, calls
 
     def prepare(scorer, context, ids, tx, rng):
-        """Ce qui ne dépend pas de k : classement E5, masques E3, candidats guidés."""
+        """Prepare budget-independent feature rankings, E3 masks, and guided candidates."""
         local = {t: j for j, t in enumerate(ids)}
         cache = {"rng": rng, "contradict": contradiction(context, tx)}
         started = time.perf_counter()
@@ -313,7 +308,7 @@ def explain_cohort(setting, cohort, budgets, stability=True, redundancy=None,
         return local, cache, holding
 
     def recompute(strategy, k, scorer, reduced, tx):
-        """Une seule stratégie, recalculée sur un contexte perturbé (stabilité)."""
+        """Recompute one strategy on a perturbed context for stability analysis."""
         *columns, ids, position = setting.arrays(reduced)
         index_of = {t: j for j, t in enumerate(ids)}
 
@@ -425,7 +420,7 @@ def explain_cohort(setting, cohort, budgets, stability=True, redundancy=None,
                         r.update(found_r, second_transactions=[ids[i] for i in
                                                                second.transactions],
                                  redundancy_seconds=time.perf_counter() - started)
-            # Stabilité : retrait de transactions licites hors explication, modèle figé.
+            # Measure stability by removing uncited legitimate transactions with the model frozen.
             for r in mine:
                 elements = r.pop("elements")
                 if not stability:
@@ -442,10 +437,10 @@ def explain_cohort(setting, cohort, budgets, stability=True, redundancy=None,
                     again = recompute(r["strategy"], k, scorer, reduced, tx)
                     jaccards.append(jaccard(names_of(elements, ids), names_of(again, r_ids)))
                 r["stability_jaccard"] = float(np.mean(jaccards)) if jaccards else np.nan
-        print(f"{name} expliqué : {len(cohort[name])} cibles, "
+        print(f"{name}: explained {len(cohort[name])} targets, "
               f"{time.perf_counter() - started_all:.0f} s", flush=True)
     if state_fingerprint(model) != setting.fingerprint:
-        raise AssertionError("Les paramètres de M2 ont changé pendant l'explication.")
+        raise AssertionError("M2 parameters changed while generating explanations.")
     report = {"targets": len(targets), "cypher_seconds": {str(k): v for k, v in
                                                           cypher_seconds.items()},
               **units_report, "explanation_seconds": time.perf_counter() - started_all,
@@ -458,9 +453,9 @@ def node_id(run, r):
 
 
 def save_and_check(setting, records, run, extra=None):
-    """Enregistre des explications dans Neo4j ; justesse Cypher = Python.
+    """Save explanations to Neo4j and compare Cypher correctness against Python.
 
-    `extra(r)` ajoute des propriétés propres à une expérience (niveau de leurres…).
+    extra(r) adds experiment-specific properties such as the decoy level.
     """
     with Neo4jStore() as store:
         started = time.perf_counter()
@@ -484,6 +479,6 @@ def save_and_check(setting, records, run, extra=None):
         row = correctness[node_id(run, r)]
         if (row["hits"], row["size"], row["prior_mates"]) != (r["hits"], r["n_transactions"],
                                                               r["mates_prior"]):
-            raise AssertionError(f"Justesse Cypher ≠ Python pour {node_id(run, r)}.")
+            raise AssertionError(f"Cypher and Python correctness disagree for {node_id(run, r)}.")
         checked += 1
     return seconds, checked

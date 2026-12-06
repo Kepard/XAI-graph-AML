@@ -24,8 +24,8 @@ def test_rule_sees_only_prediction_time_variables():
 
 def test_labels_of_both_questions():
     rows = []
-    # a : le contexte incrimine, E2 meilleure ; b : égalité E1 = E2 → E1, écart d'arrondi
-    # sous la tolérance → pas d'incrimination ; c : aucun candidat (pas de E1 ni de E2).
+    # a has incriminating context and E2 wins. b ties, so E1 wins.
+    # b's score difference is within tolerance. c has no E1 or E2 candidates.
     for tx, logit, alone, gains in (("a", 2.0, 1.0, {"E1": 0.5, "E2": 0.9}),
                                     ("b", 2.0, 2.0 - 1e-6, {"E1": 0.3, "E2": 0.3}),
                                     ("c", 1.0, 1.0, {})):

@@ -1,14 +1,12 @@
-"""Leurres locaux autour des transactions expliquées : effet sur les explications (H3, 5c).
+"""Measure the effect of local decoys on explanations and redundancy (H3, 5c).
 
-Régime figé : modèles, PGExplainer, cohorte et seuils de l'itération 5. Pour chaque
-sorte de leurres (chemins alternatifs, bruit sans chemin) et chaque niveau (part de la
-taille du contexte de la cible), on rejoue l'expérience d'explication à k = 5 sur le
-graphe perturbé, avec la redondance de G-structure.
+Freeze the iteration 5 models, PGExplainer, cohort, and thresholds. For
+each decoy kind and fraction of the context, recompute k = 5 explanations
+and G-structure redundancy.
 
-Chaque graphe perturbé a sa petite base Neo4j. Elle contient l'union des contextes stricts
-à deux sauts de la cohorte, pris dans le graphe perturbé, les motifs de la cohorte et les
-leurres (`:Decoy`). Les requêtes E1, E2, unités et descripteurs n'en voient pas davantage :
-au niveau 0, elles redonnent exactement les résultats de la base complète.
+Use a separate Neo4j dataset containing the perturbed strict two-hop
+contexts, known patterns, and transactions marked :Decoy. At level zero,
+Cypher candidates and descriptors reproduce the full graph's results.
 """
 
 import argparse
@@ -17,6 +15,7 @@ import time
 
 import numpy as np
 import pandas as pd
+from explanation_report import display_name
 
 from xai_aml.cohort import choose_cohort
 from xai_aml.common import ROOT, load_config, write_json
@@ -37,7 +36,7 @@ def percent(level):
 
 
 def import_sub(store, sub_id, rows, patterns, manifest):
-    """Petite base : transactions (leurres marqués `:Decoy`) et motifs de la cohorte."""
+    """Import the perturbed cohort and its patterns, labeling decoy transactions."""
     store.delete_dataset(sub_id)
     store.import_transactions(rows, {"dataset_id": sub_id, **manifest})
     store.query("MATCH (t:Transaction {dataset_id: $d}) WHERE t.tx_id STARTS WITH 'leurre:' "
@@ -46,7 +45,7 @@ def import_sub(store, sub_id, rows, patterns, manifest):
 
 
 def check_level_zero(records, path):
-    """Au niveau 0, les stratégies déterministes redonnent l'itération 5 (k = 5 et G*)."""
+    """Check that level zero reproduces deterministic k = 5 and G* results from iteration 5."""
     previous = pd.read_parquet(ROOT / path)
     previous = previous[(previous.budget == 5) | (previous.strategy == "G*")].set_index(
         ["model", "strategy", "tx_id"])
@@ -59,7 +58,7 @@ def check_level_zero(records, path):
         if (list(old.transactions) != r["transactions"]
                 or list(old.attributes) != r["attributes"]
                 or any(abs(old[key] - r[key]) > tolerance for key in COMPARED)):
-            raise AssertionError(f"Niveau 0 ≠ itération 5 : {r['model']} {r['strategy']} "
+            raise AssertionError(f"Level zero differs from iteration 5: {r['model']} {r['strategy']} "
                                  f"{r['tx_id']}.")
         compared += 1
     return compared
@@ -69,7 +68,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/iter6b.yaml")
     parser.add_argument("--limit", type=int, default=None,
-                        help="Essai rapide : seulement les N premières cibles de chaque modèle")
+                        help="Quick check: use only the first N targets per model")
     args = parser.parse_args()
     config = load_config(args.config)
     cfg, dcfg = config["explanation"], config["decoys"]
@@ -78,7 +77,7 @@ def main():
     reference_pg = json.loads((ROOT / "outputs/iter5/run.json").read_text())["pg"]
     for pg_seed, report in base.pg_report.items():
         if report["fingerprint"] != reference_pg[str(pg_seed)]["fingerprint"]:
-            raise AssertionError("PGExplainer différent de celui de l'itération 5.")
+            raise AssertionError("PGExplainer differs from the iteration 5 checkpoint.")
     positives, alerts = choose_cohort(base.test, base.thresholds, base.scores,
                                       config["cohort"]["false_alerts"], config["seed"])
     cohort = {name: positives + alerts[name] for name in config["models"]}
@@ -91,14 +90,14 @@ def main():
     folder = ROOT / config["data"]["processed"]
     frame = pd.read_parquet(folder / "transactions.parquet")
     if frame.tx_id.tolist() != base.graph.tx_ids:
-        raise AssertionError("L'ordre des transactions diffère de celui du graphe de test.")
+        raise AssertionError("The transaction order differs from the test graph.")
     contexts = {tx: base.index.context(base.edge_of[tx]) for tx in targets}
     sizes = {tx: c.num_edges - 1 for tx, c in contexts.items()}
     with Neo4jStore() as store:
         patterns = [p for p in store.fetch_patterns(base.dataset_id)
                     if set(p["tx_ids"]) & set(targets)]
     row_of = {tx: i for i, tx in enumerate(frame.tx_id)}
-    # Les leurres sont ajoutés en fin de tableau : ces lignes ne bougent pas.
+    # Append decoys so the original rows retain their indices.
     pattern_rows = {row_of[t] for p in patterns for t in p["tx_ids"]}
 
     rng = np.random.default_rng(dcfg["seed"])
@@ -122,8 +121,8 @@ def main():
         graph = (base.graph if kept.empty else
                  build_test_graph(perturbed, base.encoder, base.temporal))
         build_seconds = time.perf_counter() - started
-        # Petite base : les contextes perturbés eux-mêmes (sous-graphe induit à deux sauts,
-        # où un leurre peut faire entrer d'anciens virements) et les motifs de la cohorte.
+        # Import the perturbed two-hop contexts (a decoy can expose earlier
+        # transfers) and the cohort's patterns into the small database.
         index = ContextIndex(graph, config["model"]["layers"], dcfg["max_context_edges"],
                              base.temporal)
         edge_of = {tx: i for i, tx in enumerate(graph.tx_ids)}
@@ -140,7 +139,7 @@ def main():
                                                                 path_cap=cfg["path_cap"])
         descriptors = descriptors.set_index("tx_id")
         if kind == "aucun" and not descriptors.equals(base.descriptors.loc[targets, DESCRIPTORS]):
-            raise AssertionError("Descripteurs de la petite base ≠ base complète (niveau 0).")
+            raise AssertionError("Descriptors at level zero differ from the full database.")
         setting = prepare_setting(config, graph=graph, dataset_id=sub_id,
                                   explainers=base.explainers, pg_report=base.pg_report,
                                   descriptors=descriptors,
@@ -168,10 +167,10 @@ def main():
             "neighbourhood_transactions": len(neighbourhood),
             "neo4j_import_seconds": import_seconds, "descriptor_seconds": descriptor_seconds,
             "neo4j_save_seconds": save_seconds, **report}
-        print(f"{kind} {percent(level)} % : {len(kept)} leurres, "
+        print(f"{display_name(kind)} {percent(level)}%: {len(kept)} decoys, "
               f"{report['explanation_seconds']:.0f} s", flush=True)
 
-    # Stabilité : Jaccard avec l'explication de la même cible au niveau 0.
+    # Measure stability against the same target's level-zero explanation.
     def names(r):
         return set(r["transactions"]) | set(r["attributes"]) | set(r["absences"])
     zero = {(r["model"], r["strategy"], r["tx_id"]): names(r) for r in records
@@ -199,8 +198,8 @@ def main():
                    "level0_reproduces_iteration5": compared,
                    "correctness_cypher_matches_python": checked},
     })
-    print(f"{len(records)} explications ; niveau 0 = itération 5 sur {compared} ; justesse "
-          f"vérifiée sur {checked} ; sorties dans {out}", flush=True)
+    print(f"{len(records)} explanations. Level zero matched iteration 5 on {compared}."
+          f"verified correctness for {checked}. Output: {out}", flush=True)
 
 
 if __name__ == "__main__":

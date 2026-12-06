@@ -1,8 +1,8 @@
-# Itération 7c : nouveau tirage des leurres de l'itération 6b (graine 43), au seul niveau
-# 100 %. Tout le reste est identique à `iter6b.yaml`. Protocole fixé avant tout résultat.
+# Iteration 7c repeats the iteration 6b decoy draw using seed 43 at the 100% level.
+# All other settings match iter6b.yaml. The protocol was fixed in advance.
 seed: 42
 run: iter7c-s43
-# Petites bases Neo4j : <dataset>-7c-s43-<sorte>-<niveau>.
+# Neo4j dataset IDs use <dataset>-7c-s43-<kind>-<level>.
 dataset_tag: 7c-s43
 data:
   processed: data/processed/iter2
@@ -12,7 +12,7 @@ model:
 training:
   device: cpu
   threads: 2
-  # Plafond de l'itération 5 (PGExplainer, ensemble commun).
+  # Reuse iteration 5's context cutoff for PGExplainer and the common cohort.
   max_context_edges: 1000
 models:
   M2: {kind: m2, run: outputs/iter3/m2/seed43}
@@ -21,16 +21,16 @@ descriptors: outputs/iter3/descriptors.parquet
 cohort:
   false_alerts: 50
 decoys:
-  # Chemins alternatifs (chaînes amont x→y→u, cycles v→a→b→u) et témoin de même volume
-  # (virements sortants y→z chez un voisin, sans chemin vers la cible).
+  # Add alternative paths (upstream x→y→u or cycle v→a→b→u) or matched noise.
+  # Noise adds outgoing y→z transfers at a neighbor without a path to the target.
   kinds: [chemins, bruit]
-  # Nombre de leurres par cible : part de la taille du contexte (arrondi supérieur).
-  # Niveaux emboîtés : un tirage unique, dont on garde les premiers.
+  # Round each target's decoy count up from the specified share of its context.
+  # Use nested levels from prefixes of a single draw.
   levels: [1.0]
-  # Une chaîne amont alternative est datée dans l'heure qui précède la transaction
-  # qu'elle prolonge.
+  # Place a synthetic upstream transfer in the hour before the transaction
+  # that it extends.
   chain_window_seconds: 3600
-  # Plafond relevé pour garder toute la cohorte une fois les leurres ajoutés.
+  # Raise the cutoff to retain the whole cohort after adding decoys.
   max_context_edges: 5000
   seed: 43
 explanation:

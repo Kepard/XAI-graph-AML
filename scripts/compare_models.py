@@ -1,10 +1,8 @@
-"""Comparer les modèles de prédiction sur un tableau commun.
+"""Compare predictors on their common eligible targets.
 
-Chaque modèle écrit `<output>/<run>/<exécution>/{validation,test}_predictions.csv`
-(colonnes `tx_id`, `label` et un score). Tous les modèles sont évalués sur l'ensemble
-commun : les cibles dont M2 peut construire le contexte. Le seuil de décision est choisi
-sur la validation (F1 maximal) puis appliqué au test. Les résultats sont des moyennes et
-des écarts-types sur les exécutions (graines).
+Each run writes validation and test predictions under the output directory.
+Use the targets whose M2 contexts fit, select thresholds by validation F1,
+and report means and standard deviations across seeds.
 """
 
 import argparse
@@ -12,6 +10,7 @@ import argparse
 import numpy as np
 import pandas as pd
 from sklearn.metrics import average_precision_score
+from explanation_report import display_name
 
 from xai_aml.common import ROOT, load_config, write_json
 from xai_aml.evaluation import (choose_threshold, classification_at, pattern_breakdown,
@@ -22,14 +21,14 @@ SPLITS = ("validation", "test")
 
 
 def load_runs(folder, column):
-    """Une entrée par exécution (sous-dossier contenant des prédictions)."""
+    """Find run subdirectories containing predictions and return one entry per run."""
     runs = {}
     for path in sorted(folder.glob("*/validation_predictions.csv")):
         runs[path.parent.name] = {
             split: pd.read_csv(path.parent / f"{split}_predictions.csv")[["tx_id", "label", column]]
             .rename(columns={column: "score"}) for split in SPLITS}
     if not runs:
-        raise FileNotFoundError(f"Aucune prédiction dans {folder}.")
+        raise FileNotFoundError(f"No predictions found in {folder}.")
     return runs
 
 
@@ -37,7 +36,7 @@ def evaluate(run, common, types, levels):
     parts = {split: run[split][run[split].tx_id.isin(common[split])] for split in SPLITS}
     for split, part in parts.items():
         if len(part) != len(common[split]):
-            raise ValueError(f"Prédictions {split} incomplètes sur l'ensemble commun.")
+            raise ValueError(f"Missing {split} predictions for the common cohort.")
     validation, test = parts["validation"], parts["test"]
     threshold = choose_threshold(validation.label, validation.score)
     return {
@@ -86,25 +85,25 @@ def cell(stat, digits=3):
 def tables(summary, runs_count, levels, positives):
     main = ["AP validation", "AP test", "F1 test", "Précision test", "Rappel test",
             *[f"Rappel à précision ≥ {level}" for level in levels]]
-    rows = ["| Modèle | Exécutions | " + " | ".join(main) + " |", "|" + "---|" * (len(main) + 2)]
+    rows = ["| Model | Runs | " + " | ".join(map(display_name, main)) + " |", "|" + "---|" * (len(main) + 2)]
     for name, stats in summary.items():
-        rows.append(f"| {name} | {runs_count[name]} | "
+        rows.append(f"| {display_name(name)} | {runs_count[name]} | "
                     + " | ".join(cell(stats.get(c)) for c in main) + " |")
     groups = [g for g in ("tous", "locaux", "longs", "hors motif", *PATTERN_TYPES)
               if g in positives]
-    header = " | ".join(f"{g} ({positives[g]})" for g in groups)
-    detail = ["| Modèle | " + header + " |", "|" + "---|" * (len(groups) + 1)]
+    header = " | ".join(f"{display_name(g)} ({positives[g]})" for g in groups)
+    detail = ["| Model | " + header + " |", "|" + "---|" * (len(groups) + 1)]
     for name, stats in summary.items():
-        detail.append(f"| {name} | "
+        detail.append(f"| {display_name(name)} | "
                       + " | ".join(cell(stats.get(f"rappel:{g}"), 2) for g in groups) + " |")
-    ap = ["| Modèle | " + header + " |", "|" + "---|" * (len(groups) + 1)]
+    ap = ["| Model | " + header + " |", "|" + "---|" * (len(groups) + 1)]
     for name, stats in summary.items():
-        ap.append(f"| {name} | " + " | ".join(cell(stats.get(f"ap:{g}"), 3) for g in groups)
+        ap.append(f"| {display_name(name)} | " + " | ".join(cell(stats.get(f"ap:{g}"), 3) for g in groups)
                   + " |")
     return ("\n".join(rows)
-            + "\n\nRappel de test au seuil choisi sur la validation, par groupe de motifs "
-              "(nombre de positifs) :\n\n" + "\n".join(detail)
-            + "\n\nAP de test par groupe (positifs du groupe contre tous les négatifs) :\n\n"
+            + "\n\nTest recall at the validation threshold by pattern group "
+              "(counts show positives)\n\n" + "\n".join(detail)
+            + "\n\nTest AP by group (group positives versus all negatives)\n\n"
             + "\n".join(ap))
 
 
@@ -142,9 +141,9 @@ def main():
         "results": results, "summary": summary,
     }
     write_json(out / "models.json", report)
-    markdown = (f"Ensemble commun : {len(common['validation']):,} cibles de validation et "
-                f"{len(common['test']):,} de test ({int(test.label.sum())} positifs, "
-                f"prévalence {test.label.mean():.2%}).\n\n"
+    markdown = (f"Common cohort: {len(common['validation']):,} validation targets and "
+                f"{len(common['test']):,} test targets ({int(test.label.sum())} positives, "
+                f"prevalence {test.label.mean():.2%}).\n\n"
                 + tables(summary, {n: len(r) for n, r in results.items()}, levels, positives))
     (out / "models.md").write_text(markdown + "\n")
     print(markdown)

@@ -1,7 +1,7 @@
-# Itération 7 : robustesse des conclusions. Modèles, cohorte et explications de l'itération 5
-# (données de l'itération 2). 7a mesure une fidélité robuste (Zheng et al., ICLR 2024) sur
-# les explications de l'itération 5 ; 7b refait ces explications avec les autres graines des
-# modèles. Protocole fixé avant tout résultat.
+# Iteration 7 tests conclusions using iteration 5 models, cohort, and explanations
+# on iteration 2 data. 7a applies robust fidelity (Zheng et al., ICLR 2024).
+# 7b recomputes explanations with the other model seeds.
+# The protocol was fixed before measuring results.
 seed: 42
 run: iter7
 data:
@@ -40,22 +40,22 @@ explanation:
     learning_rate: 0.003
     edge_size: 0.005
     edge_entropy: 0.1
-# 7a : chaque élément de l'explication est défait avec la probabilité alpha_plus ; pour
-# Fid−, chaque autre transaction (et, en version complète, chaque groupe d'attributs non
-# cité) est gardé avec la probabilité alpha_minus. Réglages de l'article, 50 tirages.
+# 7a undoes each explanation item with probability alpha_plus for robust Fid+.
+# Fid− keeps each other transaction (and, in full mode, each uncited
+# feature group) with probability alpha_minus. Use the paper's 50 draws.
 robust:
   explanations: outputs/iter5/explanations.parquet
   budget: 5
   alpha_plus: 0.1
   alpha_minus: 0.9
   samples: 50
-# 7b : les autres graines de l'itération 3 (la paire M2 43 / M1 42 est l'itération 5).
+# 7b uses the other iteration 3 seeds. Iteration 5 used M2 43 and M1 42.
 seeds:
   pairs:
     - {M2: 42, M1: 43}
     - {M2: 44, M1: 44}
   runs: {M2: outputs/iter3/m2, M1: outputs/iter3/m1}
-# Conclusions éprouvées (C1 à C6) : critères du jalon J7.
+# Test the predefined conclusions C1–C6 against the J7 criteria.
 milestone:
   spearman: 0.8
   allowed_failures: 1

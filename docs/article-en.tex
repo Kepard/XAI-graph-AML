@@ -1,0 +1,1163 @@
+% English edition of the project paper.
+% Build from docs/: tectonic -X compile article-en.tex --outdir ..
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+% Page dimensions follow the CVPR layout.
+\usepackage[letterpaper,textwidth=6.875in,textheight=8.875in,top=1in,
+            columnsep=0.3125in,footskip=0.45in,centering]{geometry}
+
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{newtxtext,newtxmath}
+  \DeclareUnicodeCharacter{2212}{\textminus}
+\else
+  \usepackage{newtxmath}
+  \usepackage[no-math]{fontspec}
+  \setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular,
+    BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+  \setmonofont{texgyrecursor}[Extension=.otf, UprightFont=*-regular,
+    BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+\fi
+\usepackage[english]{babel}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage[font=normalsize,labelsep=colon,skip=6pt]{caption}
+\usepackage{titlesec}
+\usepackage{listings}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\SetKwInput{KwIn}{Inputs}
+\SetKwInput{KwOut}{Output}
+\SetKw{KwRet}{return}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,babel,fit,backgrounds}
+\usepackage{hyperref}
+\graphicspath{{figures/en/}}
+\hypersetup{
+  pdftitle={When Faithful Explanations Miss the Laundering Pattern},
+  pdfauthor={Corentin Juste, Bogdan Gorelov, Felix Charotte, Solal Berrebi},
+  pdflang={en}
+}
+
+\titleformat{\section}{\Large\bfseries}{\thesection}{1em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{\thesubsubsection}{1em}{}
+\titlespacing*{\section}{0pt}{12pt plus 3pt minus 2pt}{7pt plus 2pt}
+\titlespacing*{\subsection}{0pt}{9pt plus 2pt minus 2pt}{5pt plus 1pt}
+\titlespacing*{\subsubsection}{0pt}{7pt plus 2pt minus 1pt}{4pt plus 1pt}
+\setlist{itemsep=1pt,topsep=3pt,parsep=0pt,leftmargin=1.3em}
+\setlength{\textfloatsep}{11pt plus 2pt minus 3pt}
+\setlength{\floatsep}{9pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{11pt plus 2pt minus 2pt}
+\raggedbottom
+
+\newcommand{\m}{\ensuremath{-}}
+\newcommand{\fidp}{\mathrm{Fid}^{+}}
+\newcommand{\fidm}{\mathrm{Fid}^{-}}
+\newcommand{\ok}{yes}
+\newcommand{\ko}{\textbf{no}}
+\newcommand{\gs}{G\textsuperscript{*}}
+\newcommand{\code}[1]{\texttt{\small #1}}
+
+\lstdefinelanguage{Cypher}{
+  morekeywords={MATCH,WHERE,RETURN,WITH,AS,IN,all,range,size,UNWIND,CALL,ORDER,BY,
+    LIMIT,DESC,EXISTS,COUNT,DISTINCT,UNION},
+  sensitive=true, morestring=[b]', morecomment=[l]{//}}
+\lstset{language=Cypher, basicstyle=\ttfamily\scriptsize, keywordstyle=\bfseries,
+  columns=fullflexible, keepspaces=true, frame=tb, framerule=0.4pt, xleftmargin=2pt,
+  aboveskip=4pt, belowskip=2pt, upquote=true}
+
+\definecolor{patternColor}{HTML}{C2410C}
+\definecolor{legitimate}{HTML}{7A7A7A}
+\definecolor{target}{HTML}{B91C1C}
+
+\linespread{0.98}
+\begin{document}
+
+\twocolumn[{%
+\begin{center}
+  {\Large\bfseries When Faithful Explanations Miss the Laundering Pattern\\
+   Explaining an Anti-Money-Laundering Alert with Neo4j\par}
+  \vspace{1.6em}
+  {\large
+  \begin{tabular}{c@{\hspace{5em}}c}
+    Corentin Juste & Bogdan Gorelov\\
+    {\small\texttt{corentin.juste@dauphine.eu}} & {\small\texttt{bogdan.gorelov@dauphine.eu}}\\[1.2ex]
+    Felix Charotte & Solal Berrebi\\
+    {\small\texttt{felix.charotte@dauphine.eu}} & {\small\texttt{solal.berrebi@dauphine.eu}}
+  \end{tabular}\par}
+  \vspace{1.0em}
+  {\small Université Paris Dauphine-PSL, Master's in IASD (Year 2), NoSQL Database Systems Project, Topic 5\par}
+  \vspace{1.8em}
+\end{center}}]
+
+\section*{Abstract}
+When a system flags a transaction as suspicious, the analyst needs to explain why.
+We study which parts of a transaction graph provide a faithful, concise explanation
+of an alert and how graph structure changes those explanations. We use IBM's
+synthetic AMLworld dataset, which records the underlying laundering patterns.
+We store transactions, patterns, and explanations as nodes in Neo4j and restrict
+each model to the target transaction's past. We compare three predictors (Cypher
+rules, gradient boosting, and the Multi-GIN graph neural network) and explain the
+two learned models using five strategies and a guided method. We distinguish
+\emph{fidelity}, how well an explanation reflects the model's reasoning, from
+\emph{correctness}, how well it identifies the actual laundering pattern.
+The most faithful explanations identify a simulator shortcut. ACH is the payment
+format for 91\% of laundering transactions and 14\% of legitimate traffic.
+These explanations recover almost none of the pattern. Recent neighboring
+transactions, retrieved in Cypher in under 0.2~ms, provide the most correct
+transaction-based explanation, with 0.49 recall. Its fidelity is sensitive to
+the evaluation protocol. Adding false paths to the graph has little effect on
+explanation necessity and reduces correctness. Five of our six conclusions hold
+up under the robustness checks.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    acc/.style={circle, draw, fill=white, inner sep=0pt, minimum size=3.8mm},
+    tx/.style={-{Latex[length=1.6mm,width=1.2mm]}, line width=1.0pt},
+    lbl/.style={font=\scriptsize, inner sep=0.6pt, fill=white}]
+  \node[acc, minimum size=5.5mm, font=\small\bfseries] (u) at (0,0) {u};
+  \node[acc] (a1) at (3.55, 1.45) {};
+  \node[acc] (a2) at (3.85, 0.72) {};
+  \node[acc] (a3) at (3.95, 0.00) {};
+  \node[acc] (a4) at (3.85,-0.72) {};
+  \node[acc] (a5) at (3.55,-1.45) {};
+  \node[acc, minimum size=5.5mm, font=\small\bfseries] (v) at (-2.55,-1.15) {v};
+  \draw[tx, patternColor, dashed, line width=0.6pt] (u) -- node[lbl, sloped, above, pos=0.56] {Sep 3 09:29} (a1);
+  \draw[tx, patternColor] (u) -- node[lbl, sloped, above, pos=0.56] {Sep 3 14:22} (a2);
+  \draw[tx, patternColor] (u) -- node[lbl, above, pos=0.56] {Sep 4 07:35} (a3);
+  \draw[tx, patternColor] (u) -- node[lbl, sloped, below, pos=0.56] {Sep 4 09:10} (a4);
+  \draw[tx, patternColor] (u) -- node[lbl, sloped, below, pos=0.56] {Sep 4 12:03} (a5);
+  \draw[tx, legitimate] (u) to[out=65, in=115, looseness=9] node[lbl, above] {Sep 4 09:10} (u);
+  \draw[tx, target, line width=1.5pt] (u) -- node[lbl, sloped, above, text=target]
+      {\textbf{Sep 4 15:48, €15,225}} (v);
+  \draw[tx, patternColor] (-3.95,1.6) -- ++(0.5,0) node[right, font=\scriptsize, text=black] {Pattern, selected by E1};
+  \draw[tx, patternColor, dashed, line width=0.6pt] (-3.95,1.22) -- ++(0.5,0) node[right, font=\scriptsize, text=black] {Pattern, omitted by E1};
+  \draw[tx, legitimate] (-3.95,0.84) -- ++(0.5,0) node[right, font=\scriptsize, text=black] {Legitimate, selected by E1};
+  \draw[tx, target, line width=1.5pt] (-3.95,0.46) -- ++(0.5,0) node[right, font=\scriptsize, text=black] {Target transaction};
+  \node[draw, rounded corners=2pt, align=left, font=\scriptsize, fill=gray!6, inner sep=3pt,
+        anchor=north, text width=7.65cm] at (0.05,-1.85) {%
+    \textbf{E1} (Cypher, $k=5$, no model calls) selects four of the five past
+    transfers in the pattern and one legitimate transfer. $\fidp=\m0.10$ (M2), $+2.07$ (M1).\\
+    \textbf{\gs{} for M2} selects the ACH format, the new relationship, the
+    currency, and the amount. Removing these lowers the score from 0.996 to 0.000.\\
+    \textbf{\gs{} for M1} selects the format and the amount. The score drops
+    from 0.999 to 0.009. It cites no transactions.};
+\end{tikzpicture}
+\caption{A test example retrieved from Neo4j. M1 and M2 detect the FAN-OUT
+transaction \code{b19d39f515523373:137541} (ACH), where one account sends funds to many others.
+E1 recovers four of the five earlier transfers in the pattern. The guided method
+\gs{} (Section~\ref{sec:guided}) cites only features. Removing those features
+sharply lowers the score, while the actual laundering pattern remains unexplained.}
+\label{fig:case}
+\end{figure}
+
+\section{Introduction}
+\label{sec:intro}
+
+Banks must report transactions they suspect involve money laundering. An analyst
+must identify the operations and scheme that justify an alert. These schemes have a
+\emph{shape in the graph}. Funds can loop back to their origin, fan out through
+many intermediaries, or scatter and then regroup~\cite{altman2023}. Transaction
+graphs naturally represent these structures, and suitably designed graph neural
+networks (GNNs) can detect them~\cite{egressy2024}. GNNs are black boxes, and a
+subgraph returned by an explanation method may differ from the actual
+scheme~\cite{ying2019,luo2020}.
+
+The project asks whether graph structure can yield a comprehensible, faithful
+explanation of a prediction. A faithful explanation reflects the model's reasoning.
+A comprehensible explanation stays simple. A third requirement, \emph{correctness},
+asks whether the explanation identifies what actually caused the event. Correctness
+is rarely measured because it requires ground truth. Some synthetic datasets
+provide it using highly simplified graphs~\cite{agarwal2023}. AMLworld uses a more
+realistic multi-agent simulation and records the patterns that generate laundering
+transactions~\cite{altman2023}.
+
+\paragraph{Research question.} Which parts of a transaction graph provide a
+faithful, concise explanation of why a transaction is flagged, and how does graph
+structure change those explanations? We address the five questions from the
+assignment. Q1 asks which information is most useful (neighbors, paths, subgraphs,
+or features). Q2 asks whether faithful explanations are also comprehensible and
+correct. Q3 asks how graph structure affects explanations. Q4 concerns the trade-off
+among fidelity, size, and cost. Q5 asks whether a good explanation can be built
+automatically.
+
+\paragraph{Contributions.}
+\begin{enumerate}[leftmargin=1.4em]
+  \item A Neo4j graph in which transactions, patterns, and explanations are nodes,
+  so a Cypher query can measure correctness. Tests verify a strict temporal rule
+  that excludes future information (Section~\ref{sec:data}).
+  \item A comparison of five explanation strategies in a study with three predictors
+  of increasing complexity. We measure classical and robust fidelity, correctness,
+  size, stability, and cost (Sections~\ref{sec:methods} and \ref{sec:results}).
+  \item A model-agnostic guided method that selects interpretable evidence. It
+  considers groups of neighboring transactions, groups of features, and
+  \emph{absences}, such as a sender paying a recipient for the first time.
+  It also flags cases where an alternative explanation works just as well
+  (Section~\ref{sec:guided}).
+  \item A study of graph structure across two periods and with false paths and
+  noise, followed by robustness checks. Across eight iterations with criteria
+  set in advance, faithful explanations often miss the laundering pattern
+  (Figure~\ref{fig:case}).
+\end{enumerate}
+The code, configurations, and reproduction instructions are available in the group
+repository.\footnote{\url{https://github.com/Corentinjst/XAI-graph-predictions}}
+
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Detecting money laundering in a graph}
+AMLworld~\cite{altman2023} simulates agent-based banking transactions. Its datasets
+vary in size and fraud rate (HI for \emph{high illicit}, LI for \emph{low illicit}).
+Each laundering attempt follows one of eight patterns: FAN-OUT, FAN-IN, CYCLE,
+SCATTER-GATHER, GATHER-SCATTER, STACK, BIPARTITE, and RANDOM. Its authors compare
+gradient boosting and GNNs. Multi-GNN~\cite{egressy2024} adapts GNN message passing
+to directed graphs with multiple transactions between the same accounts. It numbers
+neighbors (\emph{ports}), marks the target transaction (\emph{ego IDs}), and
+passes messages in reverse as well. Together, these changes allow the model to
+detect any directed pattern. Their Multi-GIN model builds on GIN and its
+edge-feature-aware variant, GINE. Deprez \emph{et al.}~\cite{deprez2024} review 97
+papers and run experiments. They find that network information improves detection
+and identify class imbalance and overly optimistic results from public data as
+problems. This work focuses on detecting fraud and uses features to explain
+predictions, leaving explanation quality unevaluated.
+
+\subsection{Explaining a GNN prediction}
+Yuan \emph{et al.}~\cite{yuan2023} group explanation methods into four families
+based on gradients, perturbations, decomposition, and surrogate models.
+We use perturbations, modifying the input and observing how the score changes.
+\begin{itemize}
+  \item \emph{Learned masks.} For a given prediction, GNNExplainer~\cite{ying2019}
+  learns a weight for each edge and feature to preserve the prediction.
+  PGExplainer~\cite{luo2020} trains a small network once to predict those weights
+  from GNN embeddings, making it fast to explain new cases.
+  \item \emph{Counterfactuals.} CF-GNNExplainer~\cite{lucic2022} seeks the
+  smallest set of edges whose removal changes the decision.
+  \item \emph{Paths and necessity.} For link prediction, PaGE-Link~\cite{zhang2023}
+  limits explanations to paths between the two nodes. This narrows the search
+  and makes the result easier to read. Kelpie~\cite{rossi2022} finds
+  \emph{necessary} and \emph{sufficient} sets of facts in knowledge graphs.
+\end{itemize}
+These methods return edges, subgraphs, or features. An \emph{absence}, such as
+the sender having never paid the recipient before, falls outside their output.
+
+\subsection{Evaluating an explanation}
+Fidelity is measured by perturbing the input~\cite{yuan2023}. $\fidp$ measures the
+score drop when the explanation is \emph{removed}. A large drop indicates that the
+explanation was necessary. $\fidm$ measures the drop when \emph{only} the explanation
+is retained. A value near zero indicates sufficiency. GraphFramEx~\cite{amara2022}
+combines both quantities and shows that different methods excel under different
+criteria. Removing edges can produce graphs unlike those encountered in training,
+so a score drop can also reflect the unfamiliar input. R-Fidelity~\cite{zheng2024}
+corrects for this bias by removing small random subsets. GraphXAI~\cite{agarwal2023}
+measures correctness on artificial graphs with planted explanations. A model can
+also use a \emph{shortcut}, a cue that predicts the training labels without
+reflecting the underlying mechanism~\cite{geirhos2020}. A faithful explanation will
+then expose the shortcut.
+
+\subsection{Property graphs}
+In a \emph{property graph}, nodes and relationships carry labels and properties.
+Cypher queries describe the structure to retrieve~\cite{francis2018}.
+Neo4j~5 adds \emph{quantified path patterns}, which allow variable-length paths
+with conditions at each step~\cite{neo4jqpp}. A single query can express a cycle
+whose transactions follow chronological order.
+
+\paragraph{Our approach.} We draw on PaGE-Link's focus on structures that connect
+the accounts, Kelpie's notions of necessity and sufficiency, and Zheng
+\emph{et al.}'s robust fidelity. We use groups that an analyst can recognize as
+units of explanation. The method is model-agnostic, can cite features and absences,
+and flags redundant explanations. We evaluate fidelity alongside correctness on
+realistic patterns.
+
+\section{Data and Property Graph}
+\label{sec:data}
+
+\subsection{Dataset and study periods}
+AMLworld HI-Small contains 5,078,345 transactions and 515,088 accounts over about
+ten days in September 2022. Each transaction records a minute-level timestamp,
+the sending and receiving banks and accounts, amounts and currencies, the payment
+format (ACH, check, card, and others), and the \code{Is Laundering} label.
+A file describes 370 laundering attempts, with one transaction per line across
+3,209 lines. A further 38\% of the 5,177 laundering transactions (1,968) have no
+associated pattern. For those cases, we can measure fidelity alone.
+
+An initial prototype used 3~h of data and yielded just two test positives.
+We compared six periods without training any models and selected the September
+3--5 weekend (Table~\ref{tab:windows}). It had the highest fraud rate, lost the
+fewest positives under the prototype's context rule (7\% of test positives
+excluded because their neighborhood exceeded 1,000 transactions, compared with
+26--39\% elsewhere), contained all eight patterns in the test set, and was
+tractable on CPU. The denser weekday period is used to study graph structure
+(Section~\ref{sec:structure}). Our 60/20/20 train/validation/test split follows
+time. Training ends on September 4 at 04:48, validation at 14:24, and testing
+follows. A laundering attempt lasts a median of 75~h. Only 14 of the 124 attempts
+in the selected period are complete, so we measure correctness on the part of
+the pattern already \emph{visible} when the target transaction occurs.
+
+\begin{table}[t]
+\centering\small
+\caption{The two 48~h periods. Context size is the number of earlier transactions
+within two hops of the target (median and 90th percentile). We exclude positives
+whose context exceeds 1,000 transactions.}
+\label{tab:windows}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ & Weekend & Weekdays\\
+ & Sep 3--5 & Sep 5--7\\
+\midrule
+Transactions & 414,812 & 964,739\\
+Accounts & 162,388 & 234,947\\
+Transactions per account & 2.55 & 4.11\\
+Positives (train / val. / test) & 457 / 188 / 153 & 548 / 245 / 209\\
+Fraud rate & 0.19\% & 0.10\%\\
+Patterns present in test & 8 / 8 & 8 / 8\\
+Context size & 8 (31) & 32 (92)\\
+Excluded test positives & 10 / 153 & 55 / 209\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The property graph}
+\label{sec:pg}
+Figure~\ref{fig:pg} shows the schema. We represent a transaction as a \emph{node}
+because labels describe individual transactions, explanations contain sets of
+transactions, and a Neo4j relationship cannot point to another relationship.
+Representing transactions as relationships would require storing lists of
+identifiers on patterns and explanations. With transaction nodes, both become graph
+objects. To verify correctness, we follow \code{INCLUDES} and \code{IN\_PATTERN}
+relationships to their shared nodes. Study periods share one database and are
+distinguished by \code{dataset\_id}. Each node type has a uniqueness constraint on
+\code{(dataset\_id, id)}. Transactions are indexed on \code{(dataset\_id, timestamp)}
+and \code{(dataset\_id, split)}. Importing one period takes about 70~s.
+The export to PyTorch Geometric reconstructs the account graph. A round trip
+recovers the data exactly.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    ent/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, inner sep=2.5pt,
+                fill=#1, minimum height=5.5mm},
+    ent/.default=gray!8,
+    rel/.style={-{Latex[length=1.5mm,width=1.2mm]}, semithick},
+    rt/.style={font=\ttfamily\tiny, inner sep=1pt}]
+  \node[ent] (tx) at (0,0) {\textbf{:Transaction}\\ tx\_id, timestamp,\\ amounts, currencies,\\ format, label, split};
+  \node[ent] (ua) at (-3.05,0) {\textbf{:Account}\\ uid (u)};
+  \node[ent] (va) at (3.05,0) {\textbf{:Account}\\ uid (v)};
+  \node[ent] (bk) at (0,1.35) {\textbf{:Bank}\\ id};
+  \node[ent=green!10, anchor=north] (pt) at (-1.75,-1.2) {\textbf{:Pattern}\\ type, attempt,\\ complete?};
+  \node[ent=blue!8, anchor=north] (ex) at (1.85,-1.2) {\textbf{:Explanation}\\ model, strategy, k,\\ features, absences,\\ metrics};
+  \draw[rel] (ua) -- node[rt, above] {SENT} (tx);
+  \draw[rel] (tx) -- node[rt, above] {TO} (va);
+  \draw[rel] (ua) |- node[rt, above, pos=0.75] {HELD\_AT} (bk);
+  \draw[rel] (va) |- node[rt, above, pos=0.75] {HELD\_AT} (bk);
+  \coordinate (p1) at (-1.0,0); \coordinate (p2) at (0.95,0); \coordinate (p3) at (1.25,0);
+  \draw[rel, green!45!black] (p1 |- tx.south) -- node[rt, left] {IN\_PATTERN \{line\}} (p1 |- pt.north);
+  \draw[rel, blue!60!black] (p2 |- ex.north) -- node[rt, left] {EXPLAINS} (p2 |- tx.south);
+  \draw[rel, blue!60!black] (p3 |- ex.north) -- node[rt, right] {INCLUDES \{rank, score\}} (p3 |- tx.south);
+\end{tikzpicture}
+\caption{The property graph schema. Gray denotes IBM data, green denotes ground
+truth reserved for evaluation, and blue denotes explanations, one per transaction,
+model, strategy, and size. Features and absences are properties on
+\code{:Explanation} nodes.}
+\label{fig:pg}
+\end{figure}
+
+\subsection{Strict temporal protocol}
+\label{sec:strict}
+The assignment restricts inputs to information known at prediction time. We
+found two forms of data leakage in the prototype. First, 45--51\% of a training
+transaction's context came from \emph{later} transactions. Second, IBM's ports,
+which number account neighbors in order of appearance, changed when future
+transactions were added because sorting was unstable. The \emph{strict protocol}
+addresses both issues. It takes the target's two-hop neighborhood in both
+directions and retains only transactions from \emph{strictly} earlier minutes.
+Timestamps have minute-level resolution, the source file is unordered by time,
+and 47.5\% of positives share a minute with another transaction of the same
+account. We therefore exclude the target minute and recalculate ports under
+the same rule. Ports change for 30--35\% of positives and 7\% of transactions
+overall. The median training context falls from 10 to 4 transactions. The share
+of future transactions drops to zero from 45--51\% in training and 14--18\%
+in testing. Five tests verify the protocol, and the scripts reject incompatible
+configurations.
+
+\subsection{Neighborhood features computed in Cypher}
+\label{sec:descriptors}
+Thirteen features summarize the past around transaction $u\to v$.
+They cover seven degree counts (sent and received transactions for both
+accounts, distinct partners, and prior transfers $u\to v$), three cycle counts
+$v\rightsquigarrow u$ of length 1--3, one count of upstream chains
+$w\to y\to u$, and two recency features measuring time since the last activity.
+Cypher computes all features using only past transactions, and a separate pandas
+implementation returns identical values. Paths follow chronological order
+(Listing~\ref{lst:cycle}). Degree features take 0.7~ms per transaction and recency
+features take 0.55~ms. For the most connected transaction, the cycle query
+uses 15,551 database hits measured with \code{PROFILE} and takes under 31~ms.
+
+\begin{lstlisting}[caption={Cycles closed by the target transaction, found as time-ordered paths $v\rightsquigarrow u$ with one to three past transactions (Neo4j~5 quantified path pattern).},label={lst:cycle}]
+MATCH (u:Account)-[:SENT]->(t:Transaction {tx_id: $id})
+      -[:TO]->(v:Account)
+MATCH (v) ((:Account)-[:SENT]->
+    (x:Transaction WHERE x.timestamp < t.timestamp)
+    -[:TO]->(:Account)){1,3} (u)
+WHERE all(i IN range(0, size(x) - 2)
+          WHERE x[i].timestamp <= x[i+1].timestamp)
+RETURN [y IN x | y.tx_id] AS cycle
+\end{lstlisting}
+
+Two observations guide the study. \emph{Legitimate transfers tend to repeat, while
+laundering creates new relationships.} A prior transfer to the same recipient
+exists for 81\% of legitimate transactions and 2--9\% of pattern transactions.
+\emph{Cycles are rarely visible at prediction time.} Only the final transaction
+can see the cycle it closes. As a result, only 7\% of CYCLE transactions have a
+cycle in their past.
+
+\section{Methods}
+\label{sec:methods}
+
+\subsection{Three predictors}
+\label{sec:models}
+We treat money laundering detection as binary classification and compare three
+models of increasing complexity.
+\begin{itemize}
+  \item \textbf{M0, Cypher rules.} Five rules check whether the sender has at
+  least $d_1$ distinct recipients, the recipient has at least $d_2$ distinct
+  senders, the relationship is new (no prior $u\to v$ transfer), an upstream
+  chain exists, and a cycle exists. The score counts the rules that hold.
+  Validation selects $d_1=d_2=5$ from $d_1,d_2\in\{2,3,5,10\}$.
+  A single Cypher query implements the rules and matches Python exactly.
+  \item \textbf{M1, gradient boosting.} Scikit-learn's
+  \code{HistGradient\-Boosting\-Classifier} uses 100 iterations, a learning rate
+  of 0.1, and balanced class weights. Its 40 features include 25 transaction
+  attributes (time of day, log received amount, one-hot currency and format),
+  two strict ports, and 13 Cypher features. A variant uses only transaction
+  attributes.
+  \item \textbf{M2, Multi-GIN.} We use IBM's GNN~\cite{egressy2024} unchanged,
+  with two 32-dimensional GINE layers, edge embedding updates, strict ports,
+  ego IDs, and reverse message passing. An MLP predicts the class of $u\to v$
+  from the embeddings of $u$, $v$, and the transaction. We train for 20 epochs
+  using Adam, a learning rate of 0.003, and batches of 64 contexts. We exclude
+  and count every context larger than 1,000 transactions.
+\end{itemize}
+M1 and M2 use the same training sample, consisting of all 457 positives and
+1,024 randomly drawn negatives, with three seeds (42, 43, and 44). The decision
+threshold maximizes validation F1. We explain the models with the highest
+validation average precision (AP), M2 with seed 43 and M1 with seed 42. Their
+thresholds are 0.988 and 0.996, respectively.
+
+\subsection{Baseline explanation strategies}
+\label{sec:strategies}
+An explanation $E$ is a small set of up to $k$ items ($k=5$ by default) for a
+target transaction. Transaction evidence precedes the target. Removing a
+transaction has the same effect on the available information for both models.
+M2 ignores its messages in both directions at each layer, and M1 recomputes its
+features without it. Table~\ref{tab:strategies} summarizes the strategies.
+Counterfactual E4 was outside the implemented experiments.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Baseline strategies. Model calls count how many times a strategy queries
+the model to produce one explanation.}
+\label{tab:strategies}
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{@{}l>{\raggedright\arraybackslash}Xll@{}}
+\toprule
+ & Evidence & Tool & Calls\\
+\midrule
+E0 & $k$ random context transactions. A random baseline of the same composition
+also uses 10 draws. & Python & 0\\
+E1 & The $k$ most recent earlier transactions of $u$ or $v$ (recent neighbors). &
+Cypher & 0\\
+E2 & Cycles $v\rightsquigarrow u$, then chains $w\to y\to u$, then inbound
+transfers $y\to u$, newest first. A path must fit within the $k$ items in full. &
+Cypher & 0\\
+E3 & The $k$ highest-ranked transactions from PGExplainer~\cite{luo2020}
+(M2 only, trained on 64 contexts in 1.3~s with two seeds). & PyG & 1\\
+E5 & Feature groups (time, amount, ports, currency, format), ranked by the score
+drop when replaced with values from 10 training transactions, or \emph{donors}. &
+Python & 50\\
+E1+E5 & Fixed rule using $k-1$ transactions from E1 and the top group from E5. & --- & 50\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Guided explanation}
+\label{sec:guided}
+The guided method selects \emph{interpretable items} that reproduce the
+prediction. Each item is defined by the operation that “undoes” it.
+\begin{itemize}
+  \item \textbf{Transactions and named groups} are found in Cypher and undone
+  by removal. They include other transfers sent by $u$, transfers received by
+  $u$, other transfers received by $v$, transfers sent by $v$, prior transfers
+  $u\to v$, up to five cycles and five upstream chains from E2, and the 15
+  most effective individual transactions.
+  \item \textbf{Feature groups} are the same as in E5 and are undone by
+  replacing them with donor values.
+  \item \textbf{Absences} include a new relationship, a sender with no history,
+  and a recipient with no history. We undo an absence by inserting a
+  synthetic past transaction with donor features. It occurs 12~minutes
+  before the target on the sender side or 10~minutes before on the recipient
+  side, using the median delays observed in training.
+\end{itemize}
+Absences are the main addition. A transaction can appear suspicious because a
+prior interaction is \emph{missing} (Section~\ref{sec:descriptors}). A set of
+observed transactions alone cannot express that fact.
+
+The three guided variants differ in what they can cite, the score they maximize,
+and when they stop.
+\begin{itemize}
+  \item \textbf{G-structure} selects transactions and named groups. It
+  maximizes $J$ with fixed features. Comparing it with E0--E3 isolates the
+  effect of the search.
+  \item \textbf{G-full} can also select feature groups and absences. It
+  maximizes full $J$. We compare it with E5 and the fixed E1+E5 rule to
+  assess the additional items.
+  \item \textbf{\gs} adds an early stopping condition to G-full. It stops
+  as soon as the explanation alone preserves 90\% of the original
+  probability $p(G)$, with a cap of 20 items. This estimates how many items
+  suffice. $\bar p_{\mathrm{keep}}(E)$ denotes the mean probability across
+  search donors when only $E$ is kept.
+\end{itemize}
+
+The selection is greedy (Algorithm~\ref{alg:guided}). At each step, the method
+evaluates all candidates in one batch and adds the item with the largest
+increase in gain $J=\fidp-\fidm$, using the variant's definition of $J$
+(Section~\ref{sec:metrics}). We use 10 donors for search and 10 separate donors
+for evaluation to check whether the gain generalizes beyond the search set.
+
+\begin{algorithm}[b]
+\small
+\caption{Guided explanation}
+\label{alg:guided}
+\KwIn{model probability $p$, context $G$ of target $t$, candidate items $C$,
+maximum size $k$, search donors $D_s$}
+\KwOut{explanation $E$ and its item names}
+$E\gets\emptyset$\;
+\While{\textbf{true}}{
+  $M\gets\{E\cup\{c\} : c\in C\setminus E,\ |E|<|E\cup\{c\}|\leq k\}$\;
+  \lIf{$M=\emptyset$}{stop}
+  $E^\star\gets\arg\max_{E'\in M} J(E';G,D_s)$ \tcp*{one batch}
+  \lIf{$J(E^\star)\leq J(E)$}{stop}
+  $E\gets E^\star$\;
+  \lIf{\gs{} and $\bar p_{\mathrm{keep}}(E)\geq 0.9\,p(G)$}{stop}
+}
+\KwRet{$E$}
+\end{algorithm}
+
+\paragraph{Alternative explanations.} We rerun G-structure with every item of
+the first explanation $E_1$ excluded, obtaining $E_2$. Let
+$\Delta(E)=J(E)-J(\emptyset)$ be the improvement attributable to $E$.
+If $\Delta(E_2)\geq 0.9\,\Delta(E_1)$, we flag the explanation as
+\emph{non-unique}. A disjoint set of items accounts for the prediction about
+as well. Using $\Delta$ treats two such sets as interchangeable even when
+both have $J$ near zero.
+
+\subsection{Explanation metrics}
+\label{sec:metrics}
+Let $\ell=\log(p/(1-p))$ be the model's log-odds score. Alert probabilities
+are close to 1 (thresholds of 0.988 and 0.996), and log-odds distinguish
+0.99 from 0.999. For a context $G$, explanation $E$, and donors $d\in D$,
+we compute
+\begin{align}
+  \fidp(E) &= \ell(G) - \tfrac{1}{|D|}\textstyle\sum_{d}\ell\big(\mathrm{undo}_d(G,E)\big),\\
+  \fidm(E) &= \ell(G) - \tfrac{1}{|D|}\textstyle\sum_{d}\ell\big(\mathrm{keep}_d(E\cup\{t\})\big),\\
+  J(E) &= \fidp(E)-\fidm(E).
+\end{align}
+The operation $\mathrm{undo}_d$ removes transactions in $E$, replaces its
+feature groups with values from donor $d$, and undoes its absences.
+The operation $\mathrm{keep}_d$ retains only transactions in $E$ and the
+target. We distinguish two variants of $\fidm$.
+\begin{itemize}
+  \item \emph{Fixed features} (fixed $\fidm$ and $J$) keep the target's
+  features and evaluate the structure alone.
+  \item \emph{Full} replaces the unselected feature groups as well. A
+  transaction-only explanation consequently has a very negative full $J$.
+\end{itemize}
+High $\fidp$ indicates necessity. A $\fidm$ close to zero indicates sufficiency.
+
+\paragraph{Robust fidelity~\cite{zheng2024}.} Each item in $E$ is undone with
+probability $\alpha_1=0.1$. For sufficiency, each transaction outside $E$ is
+kept with probability $\alpha_2=0.9$. We average over 50 draws. A test
+verifies that setting $\alpha_1=1$ and $\alpha_2=0$ recovers classical
+fidelity exactly.
+
+\paragraph{Other criteria.}
+\emph{Correctness} uses precision, recall, and intersection over union (IoU)
+between the transactions in $E$ and those in the target's pattern that
+appear in its context. \emph{Size} counts items, transactions, and accounts.
+\emph{Stability} is the Jaccard similarity between an explanation and the
+one obtained after randomly removing 5\% of unselected legitimate
+transactions (three repetitions). For E3 we also measure stability across
+seeds. \emph{Comprehensibility} uses three proxies: connection to the target,
+a recognizable structure (a cycle, at least three distinct partners, or an
+upstream chain), and at most seven items. \emph{Cost} measures time and
+model calls. Each strategy is compared with a randomized baseline of the
+same composition.
+
+\section{Experimental Protocol}
+\label{sec:protocol}
+
+\paragraph{Study design.} The project ran in eight iterations (0--7).
+Each changes one part of the study (data, protocol, model, or explanation
+method), with a question, a small change, a measurement, and a decision.
+Each iteration has a configuration file (\code{configs/iterN.yaml}) and
+an output directory (\code{outputs/iterN/}). Each step has its own command.
+We committed the protocol and its success criterion (J1--J7) before looking
+at the results.
+
+\paragraph{Explanation cohort.} We explain the same 143 test-set laundering
+transactions for M1 and M2, plus 50 false positives for each model.
+We explain the score for every selected transaction, since M2 detects only
+25 and M1 only 32. Unless stated otherwise, comparisons use the 97
+laundering transactions with more than five context transactions. M2 detects
+21 of them and M1 detects 30. Correctness is evaluated on the 56 laundering
+transactions with at least one other visible member of their pattern.
+
+\paragraph{Hypotheses.} We set the following hypotheses before the study.
+\begin{itemize}
+  \item H1. The GNN outperforms the rules, with a small gap relative to gradient boosting.
+  \item H2. Direct neighbors suffice for local patterns (FAN-IN, FAN-OUT).
+  Longer patterns require paths.
+  \item H3. More alternative paths make a short explanation less necessary.
+  \item H4. Faithful explanations can miss the actual pattern.
+  \item H5. Fidelity-guided selection improves the trade-off between fidelity
+  and size over generic methods at acceptable cost.
+\end{itemize}
+
+\paragraph{Experiments.}
+\begin{itemize}
+  \item \emph{Prediction} (H1). AP, F1 at the decision threshold, and recall
+  at fixed precision, across three seeds.
+  \item \emph{Explanations} (H2, H4). All metrics at $k=5$.
+  \item \emph{Trade-off} (H5). $k\in\{1,3,5,10,20\}$.
+  \item \emph{Graph structure} (H3). We retrain the models on the denser
+  weekday period. In a separate experiment, we freeze the models and add
+  synthetic legitimate transactions (\emph{decoys}) around each target
+  at 0, 25, 50, or 100\% of its context size. Each \emph{path decoy}
+  creates a new route to the target (a chain or cycle with consistent
+  timestamps). \emph{Noise decoys} add the same number of transactions
+  without creating paths. Decoys leave target accounts untouched, preserving
+  the target's features, ports, and absences. Each level has its own small
+  Neo4j database, with decoys labeled \code{:Decoy}.
+  \item \emph{Selection rule} (Q5). Two decision trees of depth at most
+  three use only local graph features, excluding target attributes, score,
+  and label. The first predicts whether to show transactions, based on
+  whether the context increases suspicion. The second chooses between
+  neighbors (E1) and paths (E2). We evaluate via two-fold cross-validation
+  repeated 25 times and by transferring between periods.
+  \item \emph{Robustness}. We write six conclusions (C1--C6) in advance,
+  then test them under robust fidelity, additional model seeds, and two
+  new decoy draws.
+\end{itemize}
+
+\paragraph{Statistics and environment.} We use paired comparisons on the same
+targets and 95\% bootstrap confidence intervals with 1,000 resamples.
+All timings come from the same Apple Silicon CPU on macOS. Multi-GIN is
+repeatable on one machine and can vary across machines. The pinned versions
+are Python 3.12, PyTorch 2.4.1, PyG 2.6.1, scikit-learn 1.5.1, and Neo4j 5.26
+Community in Docker. The 77 tests cover temporal leakage, agreement between
+Cypher and Python, and regressions across iterations.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Prediction performance}
+\label{sec:prediction}
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Prediction on the weekend test set (67,102 transactions, 143 laundering
+transactions, or 0.21\%). Results report the mean and standard deviation across
+three seeds. R@0.2 is recall at precision of at least 0.2. The last column
+reports weekday test AP after retraining.}
+\label{tab:prediction}
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Model & Test AP & F1 & Prec. & R@0.2 & Weekday\\
+\midrule
+Random & 0.002 & 0.005 & 0.003 & 0.000 & 0.001\\
+M0, rules & 0.029 & 0.136 & 0.122 & 0.007 & 0.019\\
+Logistic regression & 0.022 & 0.050 & 0.026 & 0.000 & ---\\
+M1, attributes & 0.028\,$\pm$\,0.001 & 0.069 & 0.042 & 0.000 & ---\\
+\textbf{M1, attrs. + graph} & \textbf{0.111\,$\pm$\,0.058} & 0.155 & 0.173 & 0.091 & 0.087\\
+\textbf{M2, Multi-GIN} & \textbf{0.075\,$\pm$\,0.018} & 0.133 & 0.104 & 0.040 & 0.052\\
+M2, target only & 0.028\,$\pm$\,0.006 & 0.051 & 0.029 & 0.002 & 0.015\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\emph{The graph supplies the predictive signal} (Table~\ref{tab:prediction}).
+Transaction attributes alone yield an AP of 0.028, compared with 0.029 for the
+rules. Cypher graph features quadruple M1's AP. Hiding all context from M2
+(the target-only variant) divides its AP by 2.7, giving a reason to explain
+M2 through its context. The most useful rule is the new relationship, true
+for 91\% of positives and 5\% of negatives. The recipient count distinguishes
+little (13\% and 14\%, respectively). M1 and M2 rank transactions better, but
+at the validation threshold their F1 remains close to that of the rules.
+At best, one alert in six is correct. M1 varies substantially by seed
+(AP from 0.075 to 0.178), with just 1,481 training examples. All models
+struggle with laundering transactions outside a recorded pattern
+(AP $\leq$ 0.017). Scores are lower than those published on the complete
+HI-Small dataset~\cite{egressy2024}. Our study uses two days without prior
+history, restricts context to past transactions, and trains on CPU.
+Mean AP for M1 and M2 is 2.6--3.8 times that of the rules, and both
+still beat the rules and random ranking after subtracting one standard
+deviation, satisfying J3.
+
+\subsection{Which evidence explains the prediction? (Q1, Q2)}
+\label{sec:which}
+
+\begin{table*}[t]
+\centering\small
+\caption{Explanations at $k=5$ for the 97 laundering transactions with more than
+five context transactions. The baseline uses random explanations of the same
+composition, evaluated with fixed-feature $J$ for transaction-only strategies
+and full $J$ otherwise. Correctness uses 56 targets. Stability is Jaccard
+similarity after removing 5\% of legitimate traffic. E5 replaces all five feature
+groups at $k=5$. E3 averages two seeds, and \gs{} allows up to 20 items.}
+\label{tab:main}
+\setlength{\tabcolsep}{4.0pt}
+\begin{tabular}{@{}ll rrrrr r c rr rrr@{}}
+\toprule
+ & & \multicolumn{5}{c}{Fidelity (log-odds)} & & & \multicolumn{2}{c}{Correctness} & \multicolumn{3}{c}{Cost and stability}\\
+\cmidrule(lr){3-7}\cmidrule(lr){10-11}\cmidrule(l){12-14}
+Mod. & Strategy & $\fidp$ & $\fidm$ fixed & $J$ fixed & $J$ full & Baseline & Items & Connected & Prec. & Recall & ms & Calls & Stab.\\
+\midrule
+\multirow{9}{*}{M2}
+ & E0 random & \m0.60 & \m2.12 & 1.52 & \m10.23 & 1.43 & 5.0 & 0.39 & 0.18 & 0.23 & $<$0.1 & 0 & ---\\
+ & E1 recent neighbors & \m1.52 & \m1.29 & \m0.23 & \m12.05 & 1.48 & 4.6 & 1.00 & \textbf{0.45} & \textbf{0.49} & $<$0.1 & 0 & 1.00\\
+ & E2 paths & \m0.32 & \m2.62 & 2.30 & \m9.70 & 2.24 & 2.7 & 1.00 & 0.12 & 0.15 & 0.1 & 0 & 1.00\\
+ & E3 PGExplainer & \m0.52 & \m2.32 & 1.80 & \m9.98 & 1.44 & 5.0 & 0.45 & 0.22 & 0.30 & 0.4 & 1 & 0.89\\
+ & E5 features & 11.14 & \m2.90 & 14.05 & 14.05 & 14.05 & 5.0 & --- & --- & 0.00 & 3.3 & 50 & 1.00\\
+ & E1+E5 & 7.20 & \m1.58 & 8.79 & 6.66 & \m5.72 & 4.8 & 1.00 & 0.44 & 0.40 & 3.4 & 50 & 1.00\\
+ & G-structure & 0.27 & \m3.03 & \textbf{3.29} & \m8.82 & 1.91 & 3.8 & 0.42 & 0.22 & 0.21 & 23 & 200 & 0.87\\
+ & G-full & \textbf{16.71} & \m2.72 & 19.44 & \textbf{19.23} & 8.83 & 5.0 & 0.91 & 0.06 & 0.00 & 112 & 2\,086 & 0.98\\
+ & \gs & 12.81 & \m2.86 & 15.67 & 14.20 & 0.11 & 2.6 & 1.00 & 0.40 & 0.09 & 55 & 910 & 0.97\\
+\midrule
+\multirow{8}{*}{M1}
+ & E0 random & \m0.09 & 0.31 & \m0.39 & \m9.28 & \m0.33 & 5.0 & 0.44 & 0.16 & 0.22 & $<$0.1 & 0 & ---\\
+ & E1 recent neighbors & 0.58 & \m0.23 & 0.81 & \m8.46 & \m0.29 & 4.6 & 1.00 & \textbf{0.45} & \textbf{0.49} & $<$0.1 & 0 & 1.00\\
+ & E2 paths & 0.07 & 0.04 & 0.03 & \m9.73 & \m0.43 & 2.7 & 1.00 & 0.12 & 0.15 & 0.1 & 0 & 1.00\\
+ & E5 features & 8.96 & 0.74 & 8.22 & 8.22 & 8.22 & 5.0 & --- & --- & 0.00 & 7.1 & 50 & 1.00\\
+ & E1+E5 & 7.59 & \m0.31 & 7.90 & 6.08 & \m5.29 & 4.8 & 1.00 & 0.44 & 0.40 & 7.1 & 50 & 1.00\\
+ & G-structure & 0.77 & \m1.12 & \textbf{1.89} & \m7.80 & \m0.18 & 3.3 & 0.98 & 0.42 & 0.37 & 28 & 163 & 0.95\\
+ & G-full & \textbf{11.26} & \m0.70 & 11.96 & \textbf{12.45} & 4.24 & 5.0 & 0.99 & 0.40 & 0.15 & 51 & 2\,014 & 0.97\\
+ & \gs & 10.04 & 0.54 & 9.50 & 9.62 & 0.46 & 2.9 & 1.00 & 0.33 & 0.04 & 37 & 1\,168 & 0.98\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Payment format is the most faithful evidence.}
+Feature explanations (E5) substantially outperform all transaction-based
+explanations in $\fidp$ for both models (Table~\ref{tab:main}). In iteration 4,
+where E5 selects one group, it picks payment format for 83\% (M2) and 97\%
+(M1) of laundering transactions. Replacing it removes \emph{every} true alert
+under analysis. ACH accounts for 91\% of laundering transactions in the period
+and 14\% of legitimate traffic. This simulator shortcut~\cite{geirhos2020}
+tells us nothing about the pattern. \textbf{The result supports H4.}
+
+\paragraph{Recent neighbors give the most correct transaction explanation.}
+E1 recovers the visible pattern with 0.45 precision and 0.49 recall, over
+twice the random recall of 0.22. It runs in under 0.2~ms in Cypher with
+zero model calls. The explanation is always connected and recognizable in
+80\% of cases. In iteration 4 it works about as well for local patterns
+(0.57 recall) as for long ones (0.50). This is because most of the visible
+part of a long pattern touches one of the two target accounts at prediction
+time. Paths (E2) improve recall only for cycles (0.63 compared with 0.43,
+on just five cases). \textbf{The evidence partly contradicts H2.}
+PGExplainer falls in between at 0.30 recall. It is stable under graph
+perturbation (0.89) and less stable across seeds (Jaccard 0.53 at $k=5$).
+
+\paragraph{For M2, the weekend context lowers suspicion.}
+Removing E1, or even the entire context, \emph{raises} M2's score
+($\fidp=\m1.52$, or \m2.90 with the whole context removed). For M1,
+the context raises suspicion (+0.74). M2 therefore relies in part on
+\emph{missing} context, such as a sender without history or a new relationship.
+We include absences as explanation items because removing observed transactions
+cannot show them. For M1, E1 beats the random baseline by 0.62 log-odds
+[0.39, 0.84] (criterion J4), an effect that fails the robustness checks in
+Section~\ref{sec:robustness}.
+
+\subsection{Guided explanations and their trade-offs (Q4, Q5)}
+\label{sec:guidedres}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{budget.pdf}
+\caption{Effect of budget $k$ (97 laundering transactions, with recall evaluated
+on 56 targets). The left column shows fixed-feature gain $J$ for transaction
+explanations. The middle shows full $J$ for strategies that cite features.
+The right shows visible-pattern recall. Guided search produces the most
+faithful explanations at every size. E1 leads in correctness from $k=3$,
+and G-full is among the least correct.}
+\label{fig:budget}
+\end{figure*}
+
+\paragraph{Guided search improves fidelity.}
+At $k=5$, G-full beats the fixed E1+E5 rule by 12.57 log-odds [11.46, 13.69]
+for M2 and by 6.37 [5.85, 6.84] for M1 on held-out donors (criterion J5).
+The evaluation measures the same quantity that the search optimizes, so this
+mainly shows generalization to held-out donors. Using only transactions,
+G-structure also beats E1 on fixed-feature $J$: +1.07 [0.72, 1.50] for M1
+and +3.52 [3.05, 4.11] for M2.
+
+\paragraph{Optimizing fidelity favors shortcuts.}
+\gs{} uses two to three items. It cites format in 93--100\% of explanations,
+then amount for M1 (71--96\% by target group) or ports for M2 (35--52\%),
+and often the new relationship. It rarely includes a transaction and almost
+never a cycle or chain. Recall falls to 0.04--0.09, from 0.49 for E1.
+Figure~\ref{fig:fidrecall} shows the trade-off between fidelity and correctness.
+The fixed E1+E5 rule, which combines two explanations, is the exception.
+Even among transaction-only explanations, G-structure beats E1 on $J$
+while recovering less of the pattern (0.21--0.37 recall, compared with 0.49).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fidelity_vs_recall.pdf}
+\caption{Fidelity versus correctness at $k=5$. The plot shows full $J$ against
+visible-pattern recall (filled markers for M2, hollow markers for M1).
+The fixed E1+E5 rule is the only strategy with moderate values on both measures.}
+\label{fig:fidrecall}
+\end{figure}
+
+\paragraph{Size, fidelity, and cost.}
+Three to five items deliver most of the gain (Figure~\ref{fig:budget}).
+Adding further neighbors worsens E1+E5. For M2, its full $J$ drops from
+6.66 at $k=5$ to 2.84 at $k=20$. Guided search costs 1,000 to 10,000
+times as much as E1. G-structure takes 20--30~ms and 160--200 calls.
+G-full takes up to about 200~ms and roughly 2,000 calls, so it stays
+within 0.2~s. \textbf{H5 holds for fidelity, at a cost in correctness.}
+Preserving 90\% of the probability can still lose the alert. For example,
+90\% of 0.99 falls below the threshold of 0.988. \gs{} reaches its 90\%
+target in 98--100\% of cases, while the G-full explanation alone preserves
+the alert in 52\% of cases for M2 and 83\% for M1.
+
+\subsection{Effect of graph structure (Q3)}
+\label{sec:structure}
+
+\paragraph{Switching to the weekday period.}
+The weekday graph is denser (4.11 transactions per account compared with
+2.55, and contexts four times as large), with a lower fraud rate. We rerun
+the full pipeline, including training. Six of seven observations hold.
+M1 and M2 beat the rules, M2 uses its context, format is the most
+important feature, E1 recovers the most pattern transactions, guided
+search beats E1+E5 (+12.71 [12.07, 13.35] for M2 and +8.33 for M1), and
+guided search is less correct than E1. The seventh observation is
+specific to the weekend. M2's context lowered suspicion for 84\% of
+weekend targets and 25\% on weekdays. The same model type relies more
+on context when trained on the denser graph. On weekdays, E3 recovers
+none of the pattern (0.00 recall), and \gs{} nearly always cites only format.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{decoys.pdf}
+\caption{Effect of decoys with frozen models, for G-structure at $k=5$
+(targets with a possible alternative path, 61 for M1 and 54 for M2).
+Solid lines show path decoys and dashed lines show noise decoys.
+(a) Change in $\fidp$ relative to the graph without decoys.
+(b) Share of M2 explanations citing at least one decoy.}
+\label{fig:decoys}
+\end{figure}
+
+\paragraph{Path decoys and noise decoys.}
+Doubling the context with false paths changes G-structure's necessity
+by \m0.077 log-odds for M1 [\m0.136, \m0.023], compared with
+\m0.006 for the same amount of noise. The difference is \m0.071
+[\m0.126, \m0.023] (Figure~\ref{fig:decoys}a). \textbf{The result supports
+H3 for M1 (criterion J6), with a small effect}, about 8\% of necessity.
+The change is statistically inconclusive for M2 (difference \m0.058
+[\m0.118, 0.009]). The share of non-unique explanations also rises
+(from 8 to 13\% for M1 and from 2 to 6\% for M2), with inconclusive
+differences.
+
+Structure mainly changes what explanations \emph{select}
+(Figure~\ref{fig:decoys}b). E2 cites a decoy in 70--74\% of cases and
+G-structure in 35--46\%, and their correctness falls. PGExplainer
+favors noise decoys. It cites a decoy in 94\% of cases and its recall
+falls from 0.33 to 0.11 while $\fidp$ rises. Noise therefore increases
+measured fidelity and decreases correctness. E1 cites no decoy because
+decoys leave the target accounts untouched. The shortcut persists, with
+G-full selecting format at every level.
+
+\subsection{Automatically selecting an explanation type (Q5)}
+\label{sec:rule}
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Selection rule (trees of depth $\leq 3$ using local features).
+Susp. is the share of targets whose context raises suspicion.
+BA is balanced accuracy (95\% CI). $\Delta J$ and $\Delta R$ are
+the differences in fixed-feature $J$ and recall between the tree's
+strategy and always choosing E1.}
+\label{tab:rule}
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}llrccc@{}}
+\toprule
+ & & & Show transactions? & \multicolumn{2}{c}{Neighbors or paths?}\\
+\cmidrule(lr){4-4}\cmidrule(l){5-6}
+Period & Mod. & Susp. & BA & $\Delta J$ & $\Delta R$\\
+\midrule
+Weekend & M2 & 3~\% & \multicolumn{3}{c}{too few cases}\\
+Weekend & M1 & 61~\% & 0.69 [0.65, 0.73] & \m0.28 & \m0.12\\
+Weekdays & M2 & 69~\% & 0.68 [0.63, 0.72] & +0.35 & \m0.19\\
+Weekdays & M1 & 79~\% & 0.77 [0.71, 0.81] & +0.29 & \m0.19\\
+Transfer & M1 & --- & 0.68 [0.61, 0.75] & +0.01 & ---\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\emph{A simple rule can tell whether to show transactions without calling
+the model} (Table~\ref{tab:rule}). A small tree using only local features
+reaches 0.68--0.77 balanced accuracy and transfers from weekends to weekdays
+(0.68). Its rule for weekend M1 is straightforward. Show transactions if
+the context contains at least two and the relationship $u\to v$ is new.
+It runs in 13~$\mu$s, compared with 11~ms for G-structure. Choosing between
+neighbors and paths works only within some settings. The tree beats
+always choosing E1 on weekdays, where E2 is often better (+0.29 and +0.35,
+with confidence intervals above zero). It performs worse on the weekend
+(\m0.28 [\m0.50, \m0.09]) and consistently loses 0.12--0.19 recall.
+The weekend result falls short of our predefined criterion.
+
+\subsection{Robustness checks}
+\label{sec:robustness}
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Robustness checks of the predefined conclusions. Robust means
+robust fidelity ($\alpha_1=0.1$, $\alpha_2=0.9$, 50 draws). Seeds are
+the other two pairs of model seeds. Decoys are two new draws.}
+\label{tab:robustness}
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Conclusion & Robust & Seeds & Decoys\\
+\midrule
+C1 format most faithful (H4) & \ok & \ok & ---\\
+C2 E1 is faithful to M1 (J4) & \ko & \ko{} (1/3) & ---\\
+C3 context lowers score (M2) & \ok & \ok{} (44--84~\%) & ---\\
+C4 G-full $>$ E1+E5 (J5) & \ok & \ok & ---\\
+C5 guided less correct than E1 & --- & \ok & ---\\
+C6 false paths (H3) & --- & --- & M1 \ok{} M2 \ko\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{robust.pdf}
+\caption{Classical and robust full $J$ at $k=5$, with one marker per strategy.
+The strategy rankings remain similar (Spearman correlations of 0.97 and
+0.93). For M2, the \gs{} marker covers E5.}
+\label{fig:robust}
+\end{figure}
+
+Five conclusions out of six hold (Table~\ref{tab:robustness}), and the
+strategy ranking is similar under robust fidelity
+(Figure~\ref{fig:robust}). Across the three seed pairs, G-full beats
+E1+E5 by 13.8 $\pm$ 1.4 for M2 and 5.9 $\pm$ 0.8 for M1. E1 always
+has 0.49 recall, and \gs{} cites format in 98--99\% of cases.
+H3 holds for M1 on all three decoy draws (\m0.077, \m0.077, \m0.075).
+Each draw is inconclusive for M2.
+
+\paragraph{C2 is sensitive to evaluation.}
+With robust fidelity, E1's advantage over random for M1 disappears
+(\m0.008 [\m0.029, 0.013]). Across seeds it is +0.63, +0.08, and
+\m0.34 [\m0.53, \m0.14]. Removing the five recent neighbors at once
+sharply changes M1's recency and absence features. The effect comes
+from feeding the model an unusual example, the failure mode that
+robust fidelity is designed to detect~\cite{zheng2024}. We therefore
+treat C2 as tentative.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Answers to the research questions}
+\begin{itemize}
+  \item \textbf{Q1. Which evidence is useful?} Transaction features,
+  especially format, give the highest fidelity. The most recent direct
+  neighbors recover the most of the pattern. Paths help for cycles only.
+  \item \textbf{Q2. Can explanations be faithful and comprehensible?}
+  A short, clear explanation such as “ACH transfer, unusual amount, new
+  relationship” can still miss the pattern. The fidelity-correctness
+  trade-off also appears among transaction-based explanations.
+  \item \textbf{Q3. How does structure matter?} False paths have a small
+  effect on necessity and enter the selected explanations, making them
+  less correct. A denser graph changes the model itself, increasing its
+  reliance on context.
+  \item \textbf{Q4. What is the trade-off?} Three to five items suffice.
+  Cypher takes under 0.2~ms and guided search takes 20--200~ms.
+  \item \textbf{Q5. Can we guide the explanation?} We can build a faithful
+  explanation automatically at low cost, and a simple rule tells us when
+  to show transactions. We found no reliable way to steer the result
+  toward the actual pattern with the information available at prediction time.
+\end{itemize}
+For an analyst, we suggest showing the decisive features (\gs), adding recent
+neighbors (E1) when context raises suspicion, and flagging alternative
+explanations. The checks support H4 and support H5 for fidelity at a cost in
+correctness. They support H3 only for M1, with a small effect, and partly
+contradict H2. H1 needs qualification because M1 matches or exceeds M2 in AP,
+and both perform similarly to the rules at the decision threshold.
+
+\subsection{What Neo4j contributes}
+\begin{itemize}
+  \item \emph{The data model simplifies evaluation.} Patterns and explanations
+  are nodes. A short Cypher query verifies correctness, and Python confirms
+  the result. Writing 1,704 explanations in iteration 4 took 0.4~s and
+  computing correctness took 0.04~s. Neo4j Browser can show an explanation
+  alongside its pattern.
+  \item \emph{Local queries are fast.} E1 and E2 take 0.18~ms and 0.13~ms
+  per target with no model calls. On the largest context (613 transactions),
+  \code{PROFILE} reports 81 and 110 database hits. The M0 rule takes 35~s
+  for the whole test set. Path query cost grows with connectivity.
+  Computing features for the most active account (14,880 outgoing
+  transfers) uses 148,853 database hits in 67~ms.
+  \item \emph{Memory and temporal constraints shape the implementation.}
+  Reading 965,000 transactions in one query exceeded the 1~GB Java heap,
+  so we read in six-hour batches. Each decoy graph has its own small
+  database. We used local features because global Graph Data Science
+  algorithms such as PageRank or FastRP, computed on the full period,
+  would expose future information.
+\end{itemize}
+
+\subsection{Limitations}
+\emph{Data.} We use one synthetic source and two 48~h periods rather than
+all of HI-Small. The windows truncate patterns and omit history before
+September 3, making the new-relationship rule partly dependent on where
+the study starts. The ACH shortcut may be simulator-specific.
+\emph{Sample size.} There are only 21 and 30 analyzable true alerts, 56
+cases for correctness, and five cycles. Predictive performance is modest.
+\emph{Structure.} Density, size, and fraud rate change together between
+periods. Decoys are added locally around explained transactions, and
+alternative paths are possible for just one in three laundering transactions.
+\emph{Method.} Undoing absences with synthetic transactions relies on
+design choices (median delays and donor features). We estimate
+comprehensibility with proxies and did not run a user study.
+\emph{Remaining work.} We did not study LI-Small, independently vary
+density and size, implement counterfactual E4, or use an LLM to verbalize
+explanations. Any such verbalization would need to verify every cited item
+against Neo4j.
+
+\section{Conclusion}
+We studied how to explain anti-money-laundering alerts in a Neo4j graph
+with transaction, pattern, and explanation nodes, using only information
+from before the target transaction. AMLworld ground truth shows that
+faithful explanations can miss the laundering pattern. The most faithful
+explanations, including those from our guided method, identify the ACH
+payment format, a simulator shortcut, and rarely recover the actual scheme.
+Recent neighbors, retrieved in Cypher at negligible cost, are the most
+correct transaction explanation, although their fidelity is sensitive to
+evaluation. Graph structure changes what explanations include more
+than it changes their necessity. False paths and noise enter explanations
+and reduce their correctness. A simple rule tells us when to show
+transactions, but we found no reliable guide to the ground-truth pattern
+at prediction time. Future work includes evaluating counterfactual E4,
+varying density and size independently, and training a model without the
+ACH feature to test whether fidelity and correctness then align.
+
+\section*{Declaration of AI Use}
+Generative AI tools assisted with the literature review, development
+(using the coding agents Claude Code, Codex, and Gemini), and writing
+and typesetting the paper in LaTeX. The predictive models and evaluated
+explanation strategies run without generative AI. The group ran all
+experiments manually and verified the results.
+\begin{itemize}
+  \item \emph{Retained.} The repository's modular architecture, Cypher
+  queries (validated by independent Python calculations and 77 tests),
+  measurement scripts, and LaTeX template.
+  \item \emph{Modified.} The prototype's Neo4j schema changed from
+  \code{TRANSACTION} edges to \code{:Transaction} nodes. A strict causal
+  protocol replaced the retrospective protocol for contexts and ports.
+  We revised the non-uniqueness indicator from $J$ to $\Delta J$, set
+  M2's numerical tolerance to $10^{-4}$, and qualified C2 as tentative.
+  \item \emph{Rejected.} Global Neo4j GDS algorithms because of temporal
+  leakage, the redundant \code{(:Account)-[:PAID]->(:Account)} projection,
+  aggregates mixing currencies, and unverified LLM verbalization, which
+  remains potential future work.
+\end{itemize}
+
+{\footnotesize
+\begin{thebibliography}{99}
+\setlength{\itemsep}{0.6pt}\setlength{\parsep}{0pt}
+
+\bibitem{altman2023}
+E.~Altman, J.~Blanuša, L.~von Niederhäusern, B.~Egressy, A.~Anghel, and K.~Atasu,
+“Realistic synthetic financial transactions for anti-money laundering models”, in
+\emph{Proc. NeurIPS, Datasets and Benchmarks Track}, 2023.
+
+\bibitem{egressy2024}
+B.~Egressy, L.~von Niederhäusern, J.~Blanuša, E.~Altman, R.~Wattenhofer, and K.~Atasu,
+“Provably powerful graph neural networks for directed multigraphs”, in \emph{Proc. AAAI},
+vol.~38, no.~10, pp.~11838--11846, 2024.
+
+\bibitem{ying2019}
+Z.~Ying, D.~Bourgeois, J.~You, M.~Zitnik, and J.~Leskovec, “GNNExplainer: Generating
+explanations for graph neural networks”, in \emph{Proc. NeurIPS}, 2019.
+
+\bibitem{luo2020}
+D.~Luo, W.~Cheng, D.~Xu, W.~Yu, B.~Zong, H.~Chen, and X.~Zhang, “Parameterized explainer
+for graph neural network”, in \emph{Proc. NeurIPS}, 2020.
+
+\bibitem{agarwal2023}
+C.~Agarwal, O.~Queen, H.~Lakkaraju, and M.~Zitnik, “Evaluating explainability for graph
+neural networks”, \emph{Scientific Data}, vol.~10, art.~144, 2023.
+
+\bibitem{deprez2024}
+B.~Deprez, T.~Vanderschueren, W.~Verbeke, B.~Baesens, and T.~Verdonck, “Network analytics
+for anti-money laundering -- A systematic literature review and experimental evaluation”,
+arXiv:2405.19383, 2024.
+
+\bibitem{yuan2023}
+H.~Yuan, H.~Yu, S.~Gui, and S.~Ji, “Explainability in graph neural networks: A taxonomic
+survey”, \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol.~45, no.~5,
+pp.~5782--5799, 2023.
+
+\bibitem{lucic2022}
+A.~Lucic, M.~A. ter Hoeve, G.~Tolomei, M.~de Rijke, and F.~Silvestri, “CF-GNNExplainer:
+Counterfactual explanations for graph neural networks”, in \emph{Proc. AISTATS}, PMLR~151,
+2022.
+
+\bibitem{zhang2023}
+S.~Zhang, J.~Zhang, X.~Song, S.~Adeshina, D.~Zheng, C.~Faloutsos, and Y.~Sun, “PaGE-Link:
+Path-based graph neural network explanation for heterogeneous link prediction”, in
+\emph{Proc. ACM Web Conference (WWW)}, 2023.
+
+\bibitem{rossi2022}
+A.~Rossi, D.~Firmani, P.~Merialdo, and T.~Teofili, “Explaining link prediction systems
+based on knowledge graph embeddings”, in \emph{Proc. ACM SIGMOD}, pp.~2062--2075, 2022.
+
+\bibitem{amara2022}
+K.~Amara, Z.~Ying, Z.~Zhang, Z.~Han, Y.~Zhao, Y.~Shan, U.~Brandes, S.~Schemm, and C.~Zhang,
+“GraphFramEx: Towards systematic evaluation of explainability methods for graph neural
+networks”, in \emph{Proc. Learning on Graphs Conference (LoG)}, PMLR~198, 2022.
+
+\bibitem{zheng2024}
+X.~Zheng, F.~Shirani, T.~Wang, W.~Cheng, Z.~Chen, H.~Chen, H.~Wei, and D.~Luo, “Towards
+robust fidelity for evaluating explainability of graph neural networks”, in \emph{Proc.
+ICLR}, 2024.
+
+\bibitem{geirhos2020}
+R.~Geirhos, J.-H. Jacobsen, C.~Michaelis, R.~Zemel, W.~Brendel, M.~Bethge, et
+F.~A. Wichmann, “Shortcut learning in deep neural networks”, \emph{Nature Machine
+Intelligence}, vol.~2, pp.~665--673, 2020.
+
+\bibitem{francis2018}
+N.~Francis, A.~Green, P.~Guagliardo, L.~Libkin, T.~Lindaaker, V.~Marsault, S.~Plantikow,
+M.~Rydberg, P.~Selmer, and A.~Taylor, “Cypher: An evolving query language for property
+graphs”, in \emph{Proc. ACM SIGMOD}, pp.~1433--1445, 2018.
+
+\bibitem{neo4jqpp}
+Neo4j, Inc., “Cypher Manual: Quantified path patterns”, Neo4j~5, 2026.
+
+\end{thebibliography}
+}
+
+\end{document}

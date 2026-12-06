@@ -1,14 +1,14 @@
-"""Matrice de features de M1 : attributs encodés de la transaction et descripteurs Cypher.
+"""Build M1's feature matrix from encoded transactions and Cypher descriptors.
 
-Les attributs viennent de `edge_attr` (même encodage que M2, appris sur le train) ; les
-labels, identifiants et la vérité terrain n'en font jamais partie.
+Use the same training-fitted transaction encoding as M2. Exclude labels,
+identifiers, and pattern ground truth.
 """
 
 import numpy as np
 
 from xai_aml.descriptors import DESCRIPTORS
 
-# Colonnes des ports IBM dans `edge_attr` (après l'heure et le montant) : features de graphe.
+# Graph features occupy the IBM port columns in edge_attr, after time and amount.
 PORT_COLUMNS = (2, 3)
 
 

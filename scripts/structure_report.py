@@ -1,15 +1,11 @@
-"""Tableaux et figures de l'itération 6 : variation naturelle (6a) et leurres locaux (6b).
+"""Report graph structure experiments for the weekday window (6a) and local decoys (6b).
 
-- `--part 6b` lit `outputs/iter6b/explanations.parquet` (perturb_structure.py). Strate
-  principale : les cibles où un chemin alternatif a pu être ajouté (u a un passé entrant).
-  Le jalon J6 (H3) demande, pour au moins un modèle :
-  - une baisse du Fid+ de G-structure à k = 5 entre le niveau 0 et le niveau 100 % de
-    chemins (IC apparié < 0) ;
-  - une baisse plus forte qu'avec le témoin de bruit (IC de la différence < 0) ;
-  - une hausse de la part d'explications non uniques.
-- `--part 6a` compare la fenêtre des jours ouvrés (`configs/iter6a.yaml`) au week-end
-  (itérations 3 à 5) : caractéristiques des graphes mesurées en Cypher, qualité des
-  modèles, explications à k = 5 et critères de réplication R1 à R7.
+Part 6a compares the graphs in Cypher, predictors, k = 5 explanations,
+and replication criteria R1–R7. Part 6b reports the local decoy analysis
+on targets where an alternative path is possible. J6 requires a
+negative paired change in G-structure Fid+ between zero and 100% path
+decoys, and a larger decrease than the matched noise control, for at
+least one model.
 """
 
 import argparse
@@ -24,7 +20,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from budget_report import COLORS, GRID, INK, MARKERS, SURFACE, style, with_e3_mean  # noqa: E402
 from budget_report import milestone as j5_milestone  # noqa: E402
-from explanation_report import clean, fmt, share  # noqa: E402
+from explanation_report import clean, display_name, fmt, share  # noqa: E402
 
 from xai_aml.common import ROOT, load_config, write_json  # noqa: E402
 from xai_aml.explanation_quality import bootstrap_ci  # noqa: E402
@@ -42,13 +38,13 @@ def ci_text(stat, digits=2):
             f"{fmt(stat['high'], digits)}]")
 
 
-# --- 6b : leurres locaux ------------------------------------------------------------------
+# --- 6b. Local decoys ------------------------------------------------------------------
 
 def level_rows(frame, models):
-    """Mesures par modèle, sorte, niveau et stratégie, sur la strate « chemin possible »."""
-    out, lines = {}, ["| Modèle | Leurres | Niveau | Stratégie | n | Leurres dans le contexte "
-                      "| Fid+ | J fixe | J complet | Cite un leurre | Rappel | Jaccard / niveau 0 "
-                      "| Non unique |", "|" + "---|" * 13]
+    """Report metrics by model, decoy kind and level, and explanation strategy."""
+    out, lines = {}, ["| Model | Decoys | Level | Strategy | n | Context decoys "
+                      "| Fid+ | Fixed-feature J | Full J | Cites a decoy | Recall | Jaccard vs. level zero "
+                      "| Non-unique |", "|" + "---|" * 13]
     zero = frame[frame.kind == "aucun"]
     for model in models:
         for kind in ("chemins", "bruit"):
@@ -69,7 +65,7 @@ def level_rows(frame, models):
                          if strategy == "G-structure" else np.nan}
                     out[f"{model}:{kind}:{level}:{strategy}"] = s
                     lines.append(
-                        f"| {model} | {kind} | {level:.0%} | {strategy} | {s['n']} "
+                        f"| {model} | {display_name(kind)} | {level:.0%} | {display_name(strategy)} | {s['n']} "
                         f"| {fmt(s['decoys_context'], 1)} | {fmt(s['fid_plus'], 2)} "
                         f"| {fmt(s['gain_fixed'], 2)} | {fmt(s['gain'], 2)} "
                         f"| {fmt(s['cites_decoy'], 2)} | {fmt(s['recall'], 2)} "
@@ -78,10 +74,10 @@ def level_rows(frame, models):
 
 
 def prediction_shift(frame, models):
-    """Décalage du score (log-odds) et alertes perdues au seuil figé, par niveau."""
+    """Measure log-odds changes and alert decisions at the frozen threshold by level."""
     base = frame[(frame.strategy == "E5") & (frame.kind == "aucun")].set_index(["model", "tx_id"])
-    out, lines = {}, ["| Modèle | Leurres | Niveau | Décalage moyen du score (log-odds) "
-                      "| Alertes perdues | Alertes gagnées |", "|---|---|---|---|---|---|"]
+    out, lines = {}, ["| Model | Decoys | Level | Mean score change (log-odds) "
+                      "| Alerts lost | Alerts gained |", "|---|---|---|---|---|---|"]
     for model in models:
         for kind in ("chemins", "bruit"):
             for level in sorted(frame.level[frame.level > 0].unique()):
@@ -95,15 +91,15 @@ def prediction_shift(frame, models):
                 out[f"{model}:{kind}:{level}"] = {"shift": float(shift), "lost": int(lost),
                                                   "gained": int(gained),
                                                   "detected": int(ref.detected.sum())}
-                lines.append(f"| {model} | {kind} | {level:.0%} | {shift:+.3f} "
+                lines.append(f"| {model} | {display_name(kind)} | {level:.0%} | {shift:+.3f} "
                              f"| {lost} / {int(ref.detected.sum())} | {gained} |")
     return out, lines
 
 
 def j6(frame, models, top, repeats, seed):
-    """Jalon J6 sur la strate « chemin possible », G-structure à k = 5."""
+    """Evaluate J6 for G-structure at k = 5 where an alternative path is possible."""
     rng = np.random.default_rng(seed)
-    result, lines = {}, ["| Modèle | Mesure | Valeur | IC à 95 % | n |", "|---|---|---|---|---|"]
+    result, lines = {}, ["| Model | Metric | Value | 95% CI | n |", "|---|---|---|---|---|"]
     met = False
     for model in models:
         g = frame[(frame.model == model) & (frame.strategy == "G-structure") & frame.path_possible]
@@ -126,13 +122,13 @@ def j6(frame, models, top, repeats, seed):
         met |= ok
         result[model] = {**stats, "met": ok}
         for name, stat in stats.items():
-            lines.append(f"| {model} | {name} | {fmt(stat['mean'], 3)} "
+            lines.append(f"| {model} | {display_name(name)} | {fmt(stat['mean'], 3)} "
                          f"| [{fmt(stat['low'], 3)} ; {fmt(stat['high'], 3)}] | {stat['n']} |")
     return result, met, lines
 
 
 def plot_levels(points, models, levels, path):
-    """Fid+ selon le niveau de leurres : une ligne par modèle, chemins puis bruit."""
+    """Plot Fid+ by decoy level, with rows for models and columns for paths and noise."""
     fig, axes = plt.subplots(len(models), 2, figsize=(7.0, 2.6 * len(models)), squeeze=False,
                              facecolor=SURFACE, sharey="row")
     x = np.arange(len(levels))
@@ -148,18 +144,18 @@ def plot_levels(points, models, levels, path):
                     continue
                 ax.plot(x, y, color=COLORS[strategy], linewidth=2, marker=MARKERS[strategy],
                         markersize=6, markeredgecolor=SURFACE, markeredgewidth=1.5,
-                        solid_capstyle="round", label=strategy)
+                        solid_capstyle="round", label=display_name(strategy))
             ax.axhline(0, color=GRID, linewidth=1)
             ax.set_xticks(x, [f"{lv:.0%}" for lv in levels])
-            ax.set_title(f"{model} — leurres : {kind}", fontsize=9, color=INK, loc="left")
+            ax.set_title(f"{model} — {display_name(kind)} decoys", fontsize=9, color=INK, loc="left")
             if j == 0:
                 ax.set_ylabel("Fid+ (log-odds)", fontsize=8, color="#52514e")
             if i == len(models) - 1:
-                ax.set_xlabel("leurres (part de la taille du contexte)", fontsize=8,
+                ax.set_xlabel("Decoys (% of context)", fontsize=8,
                               color="#52514e")
             if i == 0 and j == 0:
                 ax.legend(fontsize=7, frameon=False, ncol=2, labelcolor="#52514e")
-    fig.suptitle("Nécessité des explications à k = 5 selon les leurres (chemin possible)",
+    fig.suptitle("Explanation necessity by decoy level (k = 5, alternative paths possible)",
                  fontsize=10, color=INK, x=0.01, ha="left")
     fig.tight_layout()
     fig.savefig(path, dpi=200, facecolor=SURFACE)
@@ -167,7 +163,7 @@ def plot_levels(points, models, levels, path):
 
 
 def plot_redundancy(points, models, levels, path):
-    """Part d'explications G-structure non uniques : trait plein (chemins), tirets (bruit)."""
+    """Plot the non-unique G-structure share with solid paths and dashed noise."""
     fig, axes = plt.subplots(1, len(models), figsize=(7.0, 2.6), squeeze=False,
                              facecolor=SURFACE, sharey=True)
     x = np.arange(len(levels))
@@ -180,18 +176,18 @@ def plot_redundancy(points, models, levels, path):
                           for lv in levels], dtype=float)
             ax.plot(x, y, color=COLORS["G-structure"], linestyle=dash, linewidth=2,
                     marker=MARKERS["G-structure"], markersize=6, markeredgecolor=SURFACE,
-                    markeredgewidth=1.5, label=f"leurres : {kind}")
-            ax.annotate(kind, (x[-1], y[-1]), xytext=(4, 0), textcoords="offset points",
+                    markeredgewidth=1.5, label=f"{display_name(kind)} decoys")
+            ax.annotate(display_name(kind), (x[-1], y[-1]), xytext=(4, 0), textcoords="offset points",
                         fontsize=7, color="#52514e", va="center")
         ax.set_xticks(x, [f"{lv:.0%}" for lv in levels])
         ax.set_ylim(bottom=0)
         ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
         ax.set_title(model, fontsize=9, color=INK, loc="left")
-        ax.set_xlabel("leurres (part de la taille du contexte)", fontsize=8, color="#52514e")
+        ax.set_xlabel("Decoys (% of context)", fontsize=8, color="#52514e")
         if j == 0:
-            ax.set_ylabel("explications non uniques", fontsize=8, color="#52514e")
+            ax.set_ylabel("Non-unique explanations", fontsize=8, color="#52514e")
             ax.legend(fontsize=7, frameon=False, labelcolor="#52514e")
-    fig.suptitle("Redondance de G-structure selon les leurres (chemin possible)", fontsize=10,
+    fig.suptitle("G-structure redundancy by decoy level (alternative paths possible)", fontsize=10,
                  color=INK, x=0.01, ha="left")
     fig.tight_layout()
     fig.savefig(path, dpi=200, facecolor=SURFACE)
@@ -225,8 +221,8 @@ def report_6b(config_path):
               "milestone_j6": {"met": met, "models": milestone}, "cost": cost,
               "checks": run["checks"]}
     write_json(out / "structure.json", clean(report))
-    cost_lines = ["| Graphe | Leurres | Transactions de la petite base | E1 (s) | E2 (s) "
-                  "| Unités (s) | Contexte max | Explication (s) |", "|---|---|---|---|---|---|---|---|"]
+    cost_lines = ["| Graph | Decoys | Transactions in the local graph | E1 (s) | E2 (s) "
+                  "| Units (s) | Max context | Explanation (s) |", "|---|---|---|---|---|---|---|---|"]
     for name, c in cost.items():
         cy = c["cypher_seconds"]["5"]
         cost_lines.append(f"| {name} | {c['decoys']} | {c['neighbourhood_transactions']} "
@@ -235,24 +231,24 @@ def report_6b(config_path):
     n_paths = int(frame[frame.kind == "aucun"].drop_duplicates(["model", "tx_id"])
                   .groupby("model").path_possible.sum().iloc[0])
     text = [
-        f"Cohorte de l'itération 5 : {run['cohort']['targets']} cibles. Chemin alternatif "
-        f"possible pour {n_paths} d'entre elles (u a un passé entrant). Cibles où chaque sorte "
-        f"de leurre est possible : {run['targets_with_possible_decoys']}.", "",
-        "## Score des modèles figés selon les leurres", "", *shift_lines, "",
-        "## À k = 5, cibles où un chemin alternatif est possible", "",
-        "Fid+ et J en log-odds ; E3 : moyenne des deux graines ; « non unique » : la seconde "
-        "explication disjointe de G-structure atteint 90 % de l'amélioration de la première.",
+        f"Iteration 5 includes {run['cohort']['targets']} targets. An alternative path is "
+        f"possible for {n_paths} (u has prior incoming transfers). Eligible targets by "
+        f"decoy kind: { {display_name(name): n for name, n in run['targets_with_possible_decoys'].items()} }.", "",
+        "## Frozen model scores by decoy condition", "", *shift_lines, "",
+        "## k = 5 on targets with a possible alternative path", "",
+        "Fid+ and J are in log-odds. E3 averages both seeds. An explanation is non-unique when "
+        "the disjoint G-structure alternative achieves 90% of the first explanation's gain.",
         "", *level_lines, "",
-        f"## Jalon J6 (H3) : {'atteint' if met else 'non atteint'}", "", *j6_lines, "",
-        "## À k = 5, cibles sans chemin alternatif possible", "", *other_lines, "",
-        "## Coût selon le graphe", "", *cost_lines, "",
-        "Figures : `figures/fid_plus_decoys.png`, `figures/redundancy_decoys.png`.",
+        f"## Milestone J6 (H3) : {'met' if met else 'unmet'}", "", *j6_lines, "",
+        "## k = 5 on targets without an alternative path", "", *other_lines, "",
+        "## Cost by graph", "", *cost_lines, "",
+        "Figures `figures/fid_plus_decoys.png`, `figures/redundancy_decoys.png`.",
     ]
     (out / "structure.md").write_text("\n".join(text) + "\n")
     print("\n".join(text))
 
 
-# --- 6a : deux fenêtres --------------------------------------------------------------------
+# --- 6a. Compare the two windows --------------------------------------------------------------------
 
 GRAPH_QUERY = """
 MATCH (t:Transaction {dataset_id: $dataset})
@@ -282,7 +278,7 @@ def graph_profile(store, dataset_id, descriptors, explanations, coverage):
 
 
 def window_explanations(frame, models):
-    """À k = 5, blanchiments dont le contexte a plus de 5 candidats."""
+    """Summarize k = 5 explanations for positives with more than five context candidates."""
     main = frame[(frame.cohort == "blanchiment") & (frame.n_candidates > 5)]
     out = {}
     for model in models:
@@ -302,8 +298,11 @@ def window_explanations(frame, models):
 
 
 def replication(models_json, frame, effect, models, repeats, seed):
-    """Critères R1 à R7 pour une fenêtre. `effect` : log-odds avec tout le contexte moins
-    log-odds sans contexte, par modèle (négatif : le contexte joue à décharge)."""
+    """Evaluate R1–R7 for a window.
+
+    effect is full-context log-odds minus target-only log-odds for each model.
+    Negative values mean context lowers suspicion.
+    """
     s = models_json["summary"]
     ap = {name: s[name]["AP test"] for name in s}
     r = {}
@@ -375,21 +374,21 @@ def report_6a(window_path, reference_path):
                 main[(main.model == m) & (main.strategy == s)].fid_plus_logit.to_numpy(),
                 1000, rng) for m in models for s in ("E1", "G-structure")}
     keys = [("transactions", "Transactions", 0), ("accounts", "Comptes", 0),
-            ("transactions_per_account", "Transactions par compte", 2),
-            ("prevalence", "Prévalence (fenêtre)", 4), ("test_prevalence", "Prévalence (test)", 4),
-            ("cohort_positives", "Blanchiments expliqués", 0),
-            ("context_median", "Contexte strict médian (cohorte)", 0),
-            ("context_p90", "Contexte strict, 9e décile", 0),
-            ("test_excluded_large_context", "Cibles de test exclues (> 1 000 arêtes)", 3),
-            ("test_positives_excluded", "Blanchiments de test exclus", 0),
-            ("new_relation", "Blanchiments : relation nouvelle", 2),
-            ("new_sender", "Blanchiments : émetteur sans passé", 2)]
+            ("transactions_per_account", "Transactions per account", 2),
+            ("prevalence", "Window prevalence", 4), ("test_prevalence", "Test prevalence", 4),
+            ("cohort_positives", "Explained laundering cases", 0),
+            ("context_median", "Median strict context (cohort)", 0),
+            ("context_p90", "Strict context, 90th percentile", 0),
+            ("test_excluded_large_context", "Excluded test targets (> 1,000 edges)", 3),
+            ("test_positives_excluded", "Excluded test laundering cases", 0),
+            ("new_relation", "Laundering with a new relationship", 2),
+            ("new_sender", "Laundering with a sender without history", 2)]
     names = list(windows)
-    lines = ["| Caractéristique | " + " | ".join(names) + " |", "|---|" + "---:|" * len(names)]
+    lines = ["| Characteristic | " + " | ".join(map(display_name, names)) + " |", "|---|" + "---:|" * len(names)]
     for key, label, digits in keys:
         lines.append(f"| {label} | " + " | ".join(
             f"{profiles[n][key]:,.{digits}f}".replace(",", " ") for n in names) + " |")
-    ap_lines = ["| Modèle | " + " | ".join(names) + " |", "|---|" + "---:|" * len(names)]
+    ap_lines = ["| Model | " + " | ".join(map(display_name, names)) + " |", "|---|" + "---:|" * len(names)]
     for model in ("Aléatoire", "M0 règles", "M1 attributs + graphe", "M2 Multi-GIN",
                   "M2 cible seule"):
         cells = []
@@ -397,45 +396,45 @@ def report_6a(window_path, reference_path):
             stat = details[n]["ap_test"][model]
             spread = "" if stat["std"] is None else f" ± {stat['std']:.3f}"
             cells.append(f"{stat['mean']:.3f}{spread}")
-        ap_lines.append(f"| {model} | " + " | ".join(cells) + " |")
-    exp_lines = ["| Fenêtre | Modèle | Stratégie | n | Fid+ | J fixe | J complet | Éléments "
-                 "| Rappel | Précision | Temps (ms) |", "|" + "---|" * 11]
+        ap_lines.append(f"| {display_name(model)} | " + " | ".join(cells) + " |")
+    exp_lines = ["| Window | Model | Strategy | n | Fid+ | Fixed-feature J | Full J | Items "
+                 "| Recall | Precision | Time (ms) |", "|" + "---|" * 11]
     for n in names:
         for key, s in tables[n].items():
             model, strategy = key.split(":")
-            exp_lines.append(f"| {n} | {model} | {strategy} | {s['n']} | {fmt(s['fid_plus'], 2)} "
+            exp_lines.append(f"| {display_name(n)} | {model} | {display_name(strategy)} | {s['n']} | {fmt(s['fid_plus'], 2)} "
                              f"| {fmt(s['gain_fixed'], 2)} | {fmt(s['gain'], 2)} "
                              f"| {fmt(s['size'], 1)} | {fmt(s['recall'], 2)} "
                              f"| {fmt(s['precision'], 2)} | {fmt(s['median_ms'], 0)} |")
-    labels = {"R1": "M1 et M2 battent M0 et l'aléatoire (AP test, moyenne − écart-type)",
-              "R2": "M2 utilise son contexte (AP cible seule < AP)",
-              "R3": "Le format est le premier groupe de E5 pour la majorité des vraies alertes",
-              "R4": "E1 a le meilleur rappel structurel à k = 5",
-              "R5": "J5 : G-complète − E1+E5 > 0 (IC), en moins de 1 s",
-              "R6": "G-complète retrouve moins le motif que E1",
-              "R7": "Le contexte de M2 joue à décharge pour la majorité des cibles"}
-    rep_lines = ["| Critère | " + " | ".join(names) + " |", "|---|" + "---|" * len(names)]
+    labels = {"R1": "M1 and M2 beat M0 and random (test AP, mean minus SD)",
+              "R2": "M2 uses context (target-only AP < full AP)",
+              "R3": "E5 selects format first for most true alerts",
+              "R4": "E1 has the highest structural recall at k = 5",
+              "R5": "J5: G-full minus E1+E5 has a positive CI and takes under 1 s",
+              "R6": "G-full recovers less of the pattern than E1",
+              "R7": "M2 context lowers suspicion for most targets"}
+    rep_lines = ["| Criterion | " + " | ".join(map(display_name, names)) + " |", "|---|" + "---|" * len(names)]
     for key, label in labels.items():
         rep_lines.append(f"| {key}. {label} | " + " | ".join(
-            "oui" if criteria[n][key] else "non" for n in names) + " |")
-    fid_lines = ["| Modèle | Stratégie | " + " | ".join(names) + " |", "|---|---|" + "---|" * len(names)]
+            "yes" if criteria[n][key] else "no" for n in names) + " |")
+    fid_lines = ["| Model | Strategy | " + " | ".join(map(display_name, names)) + " |", "|---|---|" + "---|" * len(names)]
     for key in fid[names[0]]:
         model, strategy = key.split(":")
-        fid_lines.append(f"| {model} | {strategy} | " + " | ".join(ci_text(fid[n][key])
+        fid_lines.append(f"| {model} | {display_name(strategy)} | " + " | ".join(ci_text(fid[n][key])
                                                                      for n in names) + " |")
     out = ROOT / windows["jours ouvrés"]["output"]
     write_json(out / "windows.json", clean({"profiles": profiles, "criteria": criteria,
                                             "details": details, "explanations": tables,
                                             "fid_plus": fid}))
-    text = ["## Caractéristiques des graphes (Cypher)", "", *lines, "",
-            "## Qualité des modèles (AP de test, 3 graines)", "", *ap_lines, "",
-            "## Critères de réplication", "", *rep_lines, "",
-            "## Explications à k = 5 (blanchiments, contexte > 5)", "", *exp_lines, "",
-            "## Fid+ à k = 5 (log-odds, IC non apparié)", "", *fid_lines, "",
-            f"Part des vraies alertes dont E5 cite d'abord le format : "
-            f"{ {n: {m: round(v, 2) for m, v in details[n]['format_first'].items()} for n in names} }.",
-            f"Part des cibles où le contexte de M2 joue à décharge : "
-            f"{ {n: round(details[n]['m2_context_exculpatory'], 2) for n in names} }."]
+    text = ["## Graph characteristics (Cypher)", "", *lines, "",
+            "## Model performance (test AP over three seeds)", "", *ap_lines, "",
+            "## Replication criteria", "", *rep_lines, "",
+            "## Explanations at k = 5 (laundering, context > 5)", "", *exp_lines, "",
+            "## Fid+ at k = 5 (log-odds, unpaired CI)", "", *fid_lines, "",
+            f"Share of true alerts for which E5 selects format first: "
+            f"{ {display_name(n): {m: round(v, 2) for m, v in details[n]['format_first'].items()} for n in names} }.",
+            f"Share of targets where M2 context lowers suspicion: "
+            f"{ {display_name(n): round(details[n]['m2_context_exculpatory'], 2) for n in names} }."]
     (out / "windows.md").write_text("\n".join(text) + "\n")
     print("\n".join(text))
 

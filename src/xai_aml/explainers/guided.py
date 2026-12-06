@@ -1,21 +1,17 @@
-"""Explication guidée : choisir, par une recherche gloutonne, des éléments nommés.
+"""Build explanations by greedily selecting named evidence items.
 
-Les candidats sont des unités nommées (éventails, virements reçus ou émis, parallèles,
-cycles, chaînes amont), les transactions isolées les mieux notées seules et, pour la
-variante complète, les groupes d'attributs de la cible et ses propriétés d'absence.
-À chaque pas, on ajoute le candidat dont l'ajout augmente le plus le gain
-J = Fid+ − Fid− (log-odds) et qui tient dans le budget restant. On s'arrête au budget,
-quand plus aucun candidat n'améliore J, ou, pour G*, dès que l'explication seule garde
-une part fixée du score initial.
+Candidates include named groups, cycles, upstream chains, and strong
+individual transactions. G-structure uses fixed-feature Fid− and
+compares search against E1–E3. G-full (stored as G-complète) adds
+features and absences and replaces omitted features for full Fid−.
 
-- **G-structure** : transactions et unités nommées ; Fid− à attributs fixes. Mêmes
-  éléments que E1 à E3 : c'est l'effet de la recherche qui est mesuré.
-- **G-complète** : ajoute attributs et absences ; Fid− complète (attributs non cités
-  remplacés). C'est l'effet des éléments plus riches qui est mesuré.
+Add the item with the largest increase in J = Fid+ − Fid− that fits
+the budget. Stop when budget is exhausted or no candidate improves J.
+For G*, also stop when retained evidence preserves the requested
+fraction of the initial score.
 
-Redondance : `second_explanation` relance la recherche sur les seuls candidats disjoints
-d'une première explication. Si cette seconde explication est presque aussi bonne, la
-première n'est pas la seule raison de la prédiction (« non unique », `redundancy_check`).
+Test redundancy by rerunning the search on candidates disjoint from
+the first explanation.
 """
 
 from dataclasses import dataclass
@@ -35,7 +31,7 @@ class Candidate:
 
 
 def candidates(context, units, groups, local, singles, variant):
-    """Candidats d'une cible : unités nommées non vides, puis transactions isolées."""
+    """Build a target's candidates from nonempty named groups and individual transactions."""
     out = []
     for key, name in GROUP_UNITS.items():
         if units[key]:
@@ -55,7 +51,7 @@ def candidates(context, units, groups, local, singles, variant):
 
 
 def best_singles(scorer, context, count, groups, donors, contradict):
-    """Transactions du contexte les mieux notées seules (gain à attributs fixes)."""
+    """Rank individual context transactions by fixed-feature J."""
     target = int(context.target_pos)
     positions = [i for i in range(context.num_edges) if i != target]
     if not positions:
@@ -68,8 +64,7 @@ def best_singles(scorer, context, count, groups, donors, contradict):
 
 def guided_explanation(scorer, context, options, budget, groups, donors, contradict, variant,
                        sufficiency=None, tolerance=1e-9):
-    """Recherche gloutonne ; renvoie l'explication, les noms choisis, ses mesures et le
-    nombre de mondes évalués (coût en appels au modèle)."""
+    """Run greedy search and return evidence, item names, metrics, and model evaluation count."""
     gain, complete = VARIANTS[variant]["gain"], VARIANTS[variant]["complete"]
 
     def evaluate(explanations):
@@ -101,7 +96,7 @@ def guided_explanation(scorer, context, options, budget, groups, donors, contrad
 
 def second_explanation(scorer, context, options, budget, groups, donors, contradict, variant,
                        first, sufficiency=None):
-    """Même recherche, parmi les candidats qui ne partagent aucun élément avec `first`."""
+    """Repeat the search using candidates disjoint from the initial explanation."""
     def disjoint(candidate):
         e = candidate.elements
         return not (set(e.transactions) & set(first.transactions)
@@ -113,13 +108,12 @@ def second_explanation(scorer, context, options, budget, groups, donors, contrad
 
 def redundancy_check(scorer, context, options, budget, groups, search, evaluation, contradict,
                      first, threshold):
-    """Seconde explication disjointe de `first` (donneurs de recherche), mesurée avec les
-    donneurs d'évaluation, à attributs fixes.
+    """Search for a disjoint explanation and score it on held-out donors with fixed features.
 
-    Chaque explication est jugée par son amélioration Δ = J(E) − J(∅) sur l'explication
-    vide : deux alternatives interchangeables ont chacune un J proche de 0 (retirer l'une
-    ne change rien, l'autre reste), mais la même amélioration. `first` est « non unique »
-    si Δ(E₁) > 0 et Δ(E₂) ≥ seuil · Δ(E₁).
+    Compare the improvement Δ = J(E) − J(∅). Interchangeable explanations can
+    both have J near zero and still improve substantially over an empty
+    explanation. Flag the first as non-unique if Δ(E₁) > 0 and the second
+    achieves at least the threshold fraction of Δ(E₁).
     """
     second, _, _, calls = second_explanation(scorer, context, options, budget, groups, search,
                                              contradict, "G-structure", first)

@@ -1,26 +1,17 @@
-"""Leurres locaux : transactions licites fictives ajoutées autour des cibles (itération 6b).
+"""Add local synthetic legitimate transactions around targets in iteration 6b.
 
-Régime figé : ni les modèles ni les explicateurs ne sont ré-entraînés. Deux sortes :
+Keep the models and explainers frozen. Path decoys (chemins) add x→y
+within an hour before an existing y→u or add a→b between v→a and b→u
+to create a cycle. Alternate chain and cycle decoys where both are
+possible. Matched noise (bruit) adds a transfer from a neighbor of u or
+v to an account that has never paid a target, within an hour before
+the neighbor's contact with the target accounts.
 
-- **chemins** : chaque leurre ferme un nouveau chemin temporel vers une cible u→v :
-  - chaîne amont alternative x→y, quand y→u existe déjà ; datée dans l'heure qui précède
-    y→u, elle crée le chemin x→y→u ;
-  - cycle alternatif a→b, quand v→a et b→u existent déjà ; daté entre les deux, il crée
-    le cycle v→a→b→u→v ;
-  les deux alternent quand un cycle est possible ;
-- **bruit** : témoin de même volume. C'est un virement sortant y→z chez un voisin y de u
-  ou de v, daté dans l'heure qui précède le contact de y avec la cible. z n'a jamais payé
-  un compte de cible, donc aucun chemin ne se ferme.
-
-Règles communes :
-- aucun leurre ne touche un compte d'une cible expliquée, donc les attributs, ports,
-  degrés et absences des cibles sont inchangés ;
-- les attributs sont tirés de transactions licites de train ;
-- la date est arrondie à la minute et strictement antérieure à la cible ;
-- le label est 0, et aucun leurre n'appartient à un motif.
-
-Niveaux emboîtés : pour chaque cible, on tire ⌈ρ_max · n⌉ leurres ordonnés (n étant la
-taille de son contexte strict), et le niveau ρ garde les ⌈ρ · n⌉ premiers.
+Leave explained accounts untouched so their attributes, ports, degrees,
+and absence flags stay fixed. Sample attributes from legitimate training
+transactions, use minute precision and strictly earlier timestamps, and
+assign label 0 and no pattern. Draw ceil(max_level * size) decoys per
+target and use a prefix of that draw for each lower level.
 """
 
 import math
@@ -37,25 +28,23 @@ PREFIX = "leurre"
 
 
 def count_at(level, size):
-    """Nombre de leurres d'une cible de contexte `size` au niveau `level`."""
+    """Count the decoys for a context of the given size and level."""
     return math.ceil(level * size) if level > 0 else 0
 
 
 def _minute(rng, low, high):
-    """Une minute tirée uniformément dans [low, high] (bornes alignées sur la minute)."""
+    """Draw a uniform minute in the closed interval [low, high] with minute-aligned bounds."""
     return int(60 * rng.integers(low // 60, high // 60 + 1))
 
 
 def make_decoys(frame, targets, sizes, kind, max_level, chain_window, rng):
-    """Leurres de la sorte `kind` pour chaque cible, au niveau maximal.
+    """Generate decoys of one kind for each target at the maximum level.
 
-    `frame` : transactions de la fenêtre ; `targets` : identifiants des cibles ;
-    `sizes` : taille du contexte strict de chaque cible. Renvoie les leurres (colonnes
-    canoniques, plus `decoy_target`, `decoy_rank` et `decoy_type`) et, pour chaque cible,
-    les sortes de leurres possibles.
+    Return canonical transaction columns plus decoy_target, decoy_rank, and
+    decoy_type, and report which kinds are possible for each target.
     """
     if kind not in KINDS:
-        raise ValueError(f"Sorte de leurre inconnue : {kind}.")
+        raise ValueError(f"Unknown decoy kind: {kind}.")
     source, target = frame.source.to_numpy(), frame.target.to_numpy()
     times = frame.timestamp.to_numpy()
     row_of = {tx: i for i, tx in enumerate(frame.tx_id)}
@@ -140,14 +129,14 @@ def make_decoys(frame, targets, sizes, kind, max_level, chain_window, rng):
 
 
 def select(decoys, level, sizes):
-    """Leurres gardés au niveau `level` : les ⌈level · n⌉ premiers de chaque cible."""
+    """Keep the first ceil(level * context size) decoys for each target."""
     keep = [rank < count_at(level, sizes[t])
             for t, rank in zip(decoys.decoy_target, decoys.decoy_rank)]
     return decoys[np.asarray(keep, dtype=bool)]
 
 
 def perturbed_frame(frame, kept):
-    """Transactions de la fenêtre suivies des leurres : les indices d'origine ne bougent pas."""
+    """Append decoys to the window's transactions, preserving the original row indices."""
     return pd.concat([frame, kept[CANONICAL]], ignore_index=True)
 
 

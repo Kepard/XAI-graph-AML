@@ -1,6 +1,6 @@
-# Itération 3 : comparer les modèles de prédiction sur la fenêtre retenue (données de
-# l'itération 2, protocole strict). Seuls les modèles changent ; M2 garde la
-# configuration du prototype.
+# Iteration 3 compares predictors on the selected strict window from iteration 2.
+# The data is fixed and only the models change.
+# M2 retains its prototype configuration.
 seed: 42
 seeds: [42, 43, 44]
 data:
@@ -40,17 +40,17 @@ explanation:
 output: outputs/iter3
 descriptors:
   batch_size: 1000
-  # Plafond des comptages de chemins (cycles et chemins amont) par transaction.
+  # Cap cycle and upstream path counts per transaction.
   path_cap: 1000
 rules:
-  # Seuils d'éventail (contreparties distinctes) essayés, choisis par l'AP de validation.
+  # Candidate fan thresholds (distinct counterparties), selected by validation AP.
   counterparty_thresholds: [2, 3, 5, 10]
 gbm:
   max_iter: 100
   learning_rate: 0.1
 evaluation:
   precision_levels: [0.2, 0.5]
-  # Ensemble commun : les cibles dont M2 peut construire le contexte.
+  # The common cohort includes every target for which M2 builds a context.
   common_set: m2
   models:
     - {name: M0 règles, run: m0}

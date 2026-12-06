@@ -1,1 +1,1 @@
-"""Explicateurs partageant la même transaction cible et les mêmes règles de masquage."""
+"""Explainers that share the same target transaction and message masking rules."""

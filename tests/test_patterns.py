@@ -5,7 +5,7 @@ import torch
 from xai_aml.data import CANONICAL, ContextIndex, build_graphs
 from xai_aml.patterns import match_patterns, parse_patterns, pattern_records, pattern_summary
 
-# Les lignes 1 et 3 du fixture `transactions` (labels 1), plus une ligne absente.
+# Rows 1 and 3 of the transactions fixture are positive. One row is absent.
 TEXT = """BEGIN LAUNDERING ATTEMPT - FAN-OUT:  Max 2-degree Fan-Out
 2022/09/01 03:40,1,A,1,B,11.00,USD,11.00,USD,ACH,1
 2022/09/01 05:40,1,B,1,C,13.00,EUR,13.00,USD,ACH,1
@@ -32,7 +32,7 @@ def test_parse_attempts_and_lines():
     TEXT.replace("END LAUNDERING ATTEMPT - FAN-OUT", "END LAUNDERING ATTEMPT - CYCLE"),
     TEXT.replace(",ACH,1\n2022", ",ACH\n2022", 1),
     TEXT.replace("FAN-OUT:", "UNKNOWN:", 1),
-], ids=["fin-manquante", "fin-incoherente", "colonne-manquante", "motif-inconnu"])
+], ids=["missing-end", "mismatched-end", "missing-column", "unknown-pattern"])
 def test_malformed_patterns_rejected(broken):
     with pytest.raises(ValueError):
         parse_patterns(broken)
