@@ -1,10 +1,9 @@
-"""Expliquer M1 et M2 sur la cohorte de test avec cinq stratégies, puis mesurer.
+"""Compare five explanation strategies on the common test cohort.
 
-Cohorte : tous les blanchiments du test de l'ensemble commun (contexte M2 admissible),
-les mêmes pour les deux modèles, et des fausses alertes de chaque modèle au seuil choisi
-sur la validation. Stratégies : E0 aléatoire, E1 voisinage et E2 chemins (Cypher), E3
-PGExplainer (M2 seulement), E5 attributs. Les explications sont enregistrées dans Neo4j ;
-la justesse est calculée par une requête Cypher et vérifiée en Python.
+Explain all eligible laundering transactions plus sampled false alerts
+at each model's validation threshold. E0 samples randomly, E1 and E2
+use Cypher, E3 uses PGExplainer on M2, and E5 uses target features.
+Store explanations in Neo4j and verify Cypher correctness against Python.
 """
 
 import argparse
@@ -62,8 +61,8 @@ def main():
     targets = sorted(set().union(*cohort.values()), key=edge_of.get)
     contexts = {tx: index.context(edge_of[tx]) for tx in targets}
     if any(c is None for c in contexts.values()):
-        raise AssertionError("Une cible de la cohorte n'a pas de contexte admissible.")
-    print(f"Cohorte : {len(positives)} blanchiments, fausses alertes "
+        raise AssertionError("A cohort target has no eligible context.")
+    print(f"Cohort: {len(positives)} laundering cases, with false alerts "
           f"{ {n: len(a) for n, a in alerts.items()} }", flush=True)
     kinds, mates, prior_mates = pattern_index(ROOT / config["data"]["patterns"],
                                               test_graph.tx_ids, times)
@@ -73,7 +72,7 @@ def main():
         return (pairs[edges, 0], pairs[edges, 1], times[edges],
                 [test_graph.tx_ids[i] for i in edges], int(context.target_pos))
 
-    # E1 et E2 dans Neo4j, contrôlés contre Python sur le contexte strict.
+    # Check Neo4j E1 and E2 against Python on the strict context.
     sizes = {tx: contexts[tx].num_edges for tx in targets}
     by_size = sorted(targets, key=sizes.get)
     probes = {"médian": by_size[len(by_size) // 2], "plus grand": by_size[-1]}
@@ -88,14 +87,14 @@ def main():
         expected = {"E1": reference_neighbours(*columns, ids, position, k),
                     "E2": reference_paths(*columns, ids, position, k)}
         if candidates[tx] != expected:
-            raise AssertionError(f"E1/E2 Cypher différents de Python pour {tx}.")
-    print(f"E1/E2 Cypher : {cypher_seconds}", flush=True)
+            raise AssertionError(f"Cypher and Python E1/E2 disagree for {tx}.")
+    print(f"Cypher E1/E2: {cypher_seconds}", flush=True)
 
-    # Modèles figés ; descripteurs recalculés = Cypher ; masque identité = score enregistré.
+    # Verify frozen models, Cypher descriptors, and scores with the identity mask.
     m2_spec = next(s for s in config["models"].values() if s["kind"] == "m2")
     model, checkpoint = load_model(ROOT / m2_spec["run"] / "model.pt", device)
     if checkpoint["dataset_id"] != dataset_id:
-        raise ValueError("M2 et les données proviennent de sous-ensembles différents.")
+        raise ValueError("M2 and the prepared data use different training subsets.")
     model.requires_grad_(False)
     fingerprint = state_fingerprint(model)
     scorers = {}
@@ -109,19 +108,19 @@ def main():
     m1 = next(s for s in scorers.values() if isinstance(s, M1Scorer))
     for tx in targets:
         if m1.descriptors(contexts[tx]) != descriptors.loc[tx, DESCRIPTORS].tolist():
-            raise AssertionError(f"Descripteurs recalculés différents de Cypher pour {tx}.")
+            raise AssertionError(f"Recomputed descriptors disagree with Cypher for {tx}.")
     for name, scorer in scorers.items():
         tolerance = 1e-5 if isinstance(scorer, M2Scorer) else 1e-12
         for tx in cohort[name]:
             got = scorer.score(contexts[tx], np.ones(contexts[tx].num_edges))[0][0]
             if abs(got - scores[name][tx]) > tolerance:
-                raise AssertionError(f"{name} : masque identité ≠ score enregistré ({tx}).")
+                raise AssertionError(f"{name}: the identity mask did not reproduce the saved score for {tx}.")
 
     train_index = ContextIndex(graphs["train"], hops, cap, temporal)
     explainers, pg_report = train_pg(model, train_index, checkpoint["train_indices"], pg_cfg,
                                      seed, device)
     main_seed = pg_cfg["seeds"][0]
-    print(f"PGExplainer : { {s: round(r['seconds'], 1) for s, r in pg_report.items()} } s",
+    print(f"PGExplainer: { {s: round(r['seconds'], 1) for s, r in pg_report.items()} } s",
           flush=True)
     groups = attribute_groups(json.loads((folder / "encoder.json").read_text())["feature_names"])
     train = graphs["train"]
@@ -193,7 +192,7 @@ def main():
                                   recall=hits / base["mates_context"] if base["mates_context"]
                                   else np.nan, iou=hits / union if union else np.nan)
                 records.append(record)
-            # Stabilité : retrait de transactions licites hors explication, modèle figé.
+            # Measure stability by removing uncited legitimate transactions with the model frozen.
             for record in records[len(records) - len(selections):]:
                 strategy = record["strategy"]
                 if strategy == "E0" or strategy.startswith("E3 graine"):
@@ -224,7 +223,7 @@ def main():
                 seed_jaccard = jaccard(e3[0]["selection"], e3[1]["selection"])
                 for r in e3:
                     r["seed_jaccard"] = seed_jaccard
-            # E5 : groupes d'attributs de la cible, contexte complet.
+            # E5 uses target feature groups with the full context.
             started = time.perf_counter()
             order, removed = rank_groups(scorer, context, groups, donors, logit0)
             seconds = time.perf_counter() - started
@@ -267,12 +266,12 @@ def main():
             record["stability_jaccard"] = float(np.mean(jaccards)) if jaccards else np.nan
             record["stability_delta_p"] = float(np.mean(deltas)) if deltas else np.nan
             records.append(record)
-        print(f"{name} expliqué : {len(cohort[name])} cibles, "
+        print(f"{name}: explained {len(cohort[name])} targets, "
               f"{time.perf_counter() - started_all:.0f} s", flush=True)
     if state_fingerprint(model) != fingerprint:
-        raise AssertionError("Les paramètres de M2 ont changé pendant l'explication.")
+        raise AssertionError("M2 parameters changed while generating explanations.")
 
-    # Neo4j : une explication par modèle, stratégie et cible ; justesse en Cypher.
+    # Store one Neo4j explanation per model, strategy, and target. Verify correctness in Cypher.
     def node_id(r):
         return f"{RUN}:{r['model']}:{r['strategy']}:{r['tx_id']}"
     numeric = ("fid_plus", "fid_minus", "fid_plus_logit", "fid_minus_logit", "p_original",
@@ -299,7 +298,7 @@ def main():
         row = correctness[node_id(r)]
         if (row["hits"], row["size"], row["prior_mates"]) != (r["hits"], r["size"],
                                                               r["mates_prior"]):
-            raise AssertionError(f"Justesse Cypher ≠ Python pour {node_id(r)}.")
+            raise AssertionError(f"Cypher and Python correctness disagree for {node_id(r)}.")
         checked += 1
 
     frame = pd.DataFrame(records)
@@ -316,11 +315,11 @@ def main():
         "checks": {"cypher_matches_python": True, "descriptors_match_cypher": True,
                    "identity_mask_matches_predictions": True, "model_unchanged": True,
                    "correctness_cypher_matches_python": checked},
-        "removal": "M2 : messages masqués (deux sens, toutes couches) ; M1 : descripteurs "
-                   "recalculés ; attributs et ports de la cible fixes",
+        "removal": "M2 masks messages in both directions in all layers. M1 "
+                   "recomputes descriptors. Both keep target features and ports fixed.",
     })
-    print(f"{len(records)} explications ; justesse vérifiée sur {checked} ; "
-          f"sorties dans {out.relative_to(ROOT)}", flush=True)
+    print(f"{len(records)} explanations. Verified correctness for {checked}. "
+          f"Output: {out.relative_to(ROOT)}", flush=True)
 
 
 if __name__ == "__main__":

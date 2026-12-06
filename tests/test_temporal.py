@@ -1,4 +1,4 @@
-"""Protocole temporel : aucune information postérieure dans les contextes ni les ports."""
+"""Check that the temporal protocol excludes future information from contexts and ports."""
 
 import numpy as np
 import pandas as pd
@@ -11,7 +11,7 @@ from xai_aml.data import (CANONICAL, ContextIndex, build_graphs, check_temporal,
 
 
 def random_frame(n=80, accounts=10, minutes=12, seed=0):
-    """Transactions aléatoires, triées comme l'export Neo4j, avec beaucoup d'égalités."""
+    """Build randomly generated transactions with many timestamp ties in Neo4j export order."""
     rng = np.random.default_rng(seed)
     src, dst = rng.integers(0, accounts, n), rng.integers(0, accounts, n)
     times = np.sort(rng.integers(0, minutes, n)) * 60 + 1_662_000_000
@@ -40,7 +40,7 @@ def random_graph(edges=60, nodes=12, minutes=8, seed=0):
 
 
 def reference_context(pairs, times, target, hops, rule):
-    """Voisinage non orienté à L sauts dans le graphe des transactions autorisées."""
+    """Compute the undirected neighborhood from transactions allowed by the temporal rule."""
     limit = times[target]
     allowed = [i for i in range(len(pairs)) if i == target or rule == "retrospective"
                or (times[i] < limit if rule == "strict" else times[i] <= limit)]
@@ -62,7 +62,7 @@ def test_context_matches_brute_force(rule, seed):
         edges, _ = index.edge_ids(target)
         assert edges == expected
         assert index.context(target).original_edge_indices.tolist() == expected
-        # Le plafond exclut exactement les contextes trop grands, sans les tronquer.
+        # The cutoff excludes exactly the contexts above the limit, in full.
         assert (capped.edge_ids(target)[0] is None) == (len(expected) > 8)
 
 
@@ -79,7 +79,7 @@ def test_strict_context_contains_only_earlier_minutes():
         assert all(times[i] <= times[target] for i in wider)
         saw_same_minute |= any(times[i] == times[target] for i in wider)
         saw_later |= any(times[i] > times[target] for i in retrospective.edge_ids(target)[0])
-    # Le graphe de test contient bien les deux situations que les règles distinguent.
+    # The test graph contains both cases distinguished by the context rules.
     assert saw_same_minute and saw_later
 
 
@@ -95,7 +95,7 @@ def test_strict_ports_share_ties_and_match_ibm_otherwise():
     base = random_frame(n=4)
     tied = base.assign(source=[r[0] for r in rows], target=[r[1] for r in rows],
                        timestamp=[1_662_000_000 + r[2] for r in rows])
-    # a et b apparaissent dans la même minute : même port ; c arrive après les deux.
+    # a and b first appear in the same minute and share a port. c arrives later.
     assert strict_ports(tied)[:, 0].tolist() == [0, 0, 2, 0]
     distinct = random_frame(seed=5)
     distinct["timestamp"] = 1_662_000_000 + 60 * np.arange(len(distinct))
@@ -110,7 +110,7 @@ def test_strict_graphs_have_split_invariant_ports():
     n = graphs["train"].num_edges
     assert torch.equal(graphs["train"].edge_attr, graphs["validation"].edge_attr[:n])
     assert graphs["validation"].tx_ids[:n] == graphs["train"].tx_ids
-    # Les graphes rétrospectifs restent ceux d'IBM, indépendamment de l'option.
+    # The retrospective graph uses IBM's ports regardless of the option.
     default, _ = build_graphs(df)
     explicit, _ = build_graphs(df, "retrospective")
     for split in default:
@@ -120,9 +120,9 @@ def test_strict_graphs_have_split_invariant_ports():
 def test_temporal_configuration_is_checked():
     config = {"data": {"temporal": "strict"}}
     assert check_temporal({"temporal": "strict"}, config) == "strict"
-    with pytest.raises(ValueError, match="mode retrospective"):
+    with pytest.raises(ValueError, match="retrospective mode"):
         check_temporal({}, config)
-    with pytest.raises(ValueError, match="inconnu"):
+    with pytest.raises(ValueError, match="Unknown temporal protocol"):
         temporal_rule({"data": {"temporal": "inclusive"}})
-    with pytest.raises(ValueError, match="inconnue"):
+    with pytest.raises(ValueError, match="Unknown context rule"):
         ContextIndex(random_graph()[0], 2, 10, "future")

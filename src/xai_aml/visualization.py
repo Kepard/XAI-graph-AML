@@ -1,4 +1,4 @@
-"""Visualiser les transactions réellement sélectionnées, sans les reconnecter artificiellement."""
+"""Draw the selected transactions and the target as they appear in the graph."""
 
 from pathlib import Path
 
@@ -28,7 +28,7 @@ def draw_explanation(context, selected, path, title):
             width=2.5 if key == target else 1.7, connectionstyle=f"arc3,rad={radius}",
             node_size=600,
         )
-    ax.set_title(title + "\nRouge : transaction cible ; bleu : contexte retenu", fontsize=10)
+    ax.set_title(title + "\nRed: target transaction | Blue: selected context", fontsize=10)
     ax.set_axis_off()
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     fig.tight_layout()

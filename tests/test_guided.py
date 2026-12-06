@@ -16,12 +16,12 @@ def units_of(df, position):
 
 def test_reference_units_on_the_cycle(cycle_frame):
     df = cycle_frame("ds")
-    # Cible t2 (C→A, minute 4) : antérieures t0 (A→B), t1 (B→C), t4 (C→A), t6 (D→C), t7 (B→D).
+    # Earlier transfers for t2 (C→A, minute 4) are t0, t1, t4, t6, and t7.
     assert units_of(df, 2) == {
         "fan_out_u": [], "received_u": ["ds:1", "ds:6"], "fan_in_v": [], "sent_v": ["ds:0"],
         "parallel": ["ds:4"], "cycles": [["ds:0", "ds:1"]], "chains": [["ds:0", "ds:1"]],
         "new_sender": False, "new_receiver": False, "new_relation": False}
-    first = units_of(df, 0)  # Rien n'est encore connu à la minute 0.
+    first = units_of(df, 0)  # No history is available at minute 0.
     assert first["new_relation"] and first["new_sender"] and first["new_receiver"]
     assert not any(first[key] for key in ("received_u", "sent_v", "cycles", "chains"))
 
@@ -36,7 +36,7 @@ def test_cypher_units_match_python(cycle_frame):
             found = cypher_units(store, dataset_id, df.tx_id.tolist(), batch_size=3)
             for position, tx_id in enumerate(df.tx_id):
                 assert found[tx_id] == units_of(df, position)
-            with pytest.raises(ValueError, match="absentes"):
+            with pytest.raises(ValueError, match="missing from Neo4j"):
                 cypher_units(store, dataset_id, ["missing"])
         finally:
             store.delete_dataset(dataset_id)
@@ -84,15 +84,15 @@ def toy_search(context, budget, variant, sufficiency=None):
 
 
 def test_guided_search_respects_the_budget_and_stops_without_gain(context):
-    # À attributs fixes : {t1} vaut J = 1, {t1, t2} vaut 3, et t3 n'apporte rien.
+    # With fixed features, {t1} has J = 1, {t1, t2} has J = 3, and t3 adds nothing.
     assert toy_search(context, 1, "G-structure")[1] == ["transaction 1"]
     chosen, names, result, calls = toy_search(context, 5, "G-structure")
     assert chosen == Elements((1, 2)) and names == ["unité 1-2"]
     assert result["gain_fixed"] == pytest.approx(3.0) and calls > 0
-    # Variante complète : l'heure non citée est remplacée ; il faut l'unité et l'attribut.
+    # In full mode, replace omitted time. Both the group and the feature are needed.
     chosen, names, result, _ = toy_search(context, 3, "G-complète")
     assert names == ["unité 1-2", "heure"] and result["gain"] == pytest.approx(6.0)
-    # G* s'arrête dès que l'explication seule garde 90 % du score.
+    # G* stops when the explanation alone preserves 90% of the score.
     assert toy_search(context, 20, "G-complète", sufficiency=0.9)[1] == ["unité 1-2", "heure"]
     singles, _ = best_singles(ToyLogitScorer(), context, 2, {"heure": np.array([0])},
                               np.zeros((1, 6)), lambda *a: [])
@@ -114,8 +114,7 @@ def test_candidates_list_named_units_before_single_transactions():
 
 
 class AlternativeScorer:
-    """log-odds = 3 si t1 ou t2 est présente (deux raisons interchangeables), sinon 0 ;
-    avec `single`, seule t1 compte."""
+    """Log-odds are 3 if t1 or t2 is present and 0 otherwise. In single mode, only t1 counts."""
 
     def __init__(self, single=False):
         self.single = single
@@ -140,17 +139,17 @@ def test_redundancy_flags_interchangeable_reasons(context):
         return first, redundancy_check(scorer, context, options, budget, groups, donors, donors,
                                        lambda *a: [], first, 0.9)
 
-    # Budget 1 : t1 suffit, et t2, disjointe, fait aussi bien. Chacune a J = 0 (retirer
-    # l'une ne change rien), mais toutes deux améliorent J(∅) = −3 de 3.
+    # At budget one, either t1 or t2 suffices. Each has J = 0 because the other
+    # still accounts for the score, and each improves on J(∅) = −3 by 3.
     first, found = check(AlternativeScorer(), 1)
     assert first == Elements((1,)) and found["second"] == Elements((2,))
     assert found["empty_gain_fixed"] == pytest.approx(-3.0)
     assert found["redundancy_ratio"] == pytest.approx(1.0) and found["non_unique"]
-    # Retirer les deux à la fois rend la raison nécessaire.
+    # Removing both at once makes the evidence necessary.
     assert found["union_fid_plus_logit"] == pytest.approx(3.0)
-    # Budget 2 : l'explication contient déjà les deux raisons ; il ne reste rien.
+    # At budget two, the first explanation already includes both reasons.
     first, found = check(AlternativeScorer(), 2)
     assert first == Elements((1, 2)) and not found["non_unique"]
-    # Une seule raison : la seconde recherche ne trouve rien d'utile.
+    # With only one reason, the second search finds no useful evidence.
     first, found = check(AlternativeScorer(single=True), 1)
     assert first == Elements((1,)) and found["second"].size == 0 and not found["non_unique"]

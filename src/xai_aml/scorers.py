@@ -1,22 +1,11 @@
-"""Une même interface pour interroger M1 et M2 sur un contexte modifié.
+"""Provide a shared interface for scoring M1 and M2 on modified contexts.
 
-Un scoreur répond à deux questions sur la transaction cible d'un contexte :
-
-- `score(context, masks)` : score quand on ne garde que les transactions de chaque masque
-  (une ligne par masque, une colonne par transaction du contexte ; la cible est toujours
-  gardée) ;
-- `score_attributes(context, rows)` : score quand les attributs de la cible sont remplacés
-  par chaque ligne de `rows` (contexte complet).
-
-Les deux renvoient `(p_illicite, log_odds)`. Retirer une transaction a le même sens pour
-les deux modèles : elle disparaît du graphe visible, tandis que les attributs et les ports
-de la cible restent fixes (ils relèvent de l'explication par attributs).
-
-- M2 : le message de la transaction est masqué à 0, dans les deux directions et à toutes
-  les couches (équivalent à supprimer l'arête, voir les tests).
-- M1 : les descripteurs Cypher sont recalculés sur les transactions gardées
-  (`frame_descriptors`), ce qui suppose un contexte complet pour ces descripteurs : c'est
-  le cas du contexte strict à deux sauts.
+score evaluates keep masks with the target always retained. score_attributes
+evaluates replacement feature rows. Both return illicit probabilities and
+log-odds. Removing transactions keeps the target's attributes and ports.
+M2 masks the transaction's messages in both directions at every layer.
+M1 independently recomputes Cypher descriptors with the remaining
+transactions. The strict two-hop context contains the source data needed.
 """
 
 from dataclasses import dataclass, field
@@ -31,11 +20,11 @@ from xai_aml.descriptors import DESCRIPTORS, frame_descriptors
 
 @dataclass(frozen=True)
 class Added:
-    """Transaction fictive ajoutée au contexte (pour contredire une propriété d'absence).
+    """Synthetic past transaction used to contradict an absence.
 
-    `source` et `target` sont des nœuds locaux du contexte ; un entier négatif désigne un
-    compte nouveau (le même entier, le même compte). `attributes` est la ligne encodée
-    (date comprise) lue par M2 ; M1 n'en utilise que la structure et la date.
+    source and target are local node indices. A negative index identifies a
+    new account, and the same index refers to the same account. attributes
+    is the encoded edge feature row.
     """
     source: int
     target: int
@@ -45,8 +34,10 @@ class Added:
 
 @dataclass
 class World:
-    """Une version modifiée du contexte : transactions gardées, attributs de la cible,
-    transactions ajoutées. Les valeurs par défaut décrivent le contexte inchangé."""
+    """A modified context with retained transactions, target attributes, and synthetic edges.
+
+    The defaults describe the original context.
+    """
     keep: np.ndarray | None = None
     attributes: np.ndarray | None = None
     added: tuple = field(default_factory=tuple)
@@ -121,7 +112,7 @@ class M2Scorer:
                     target_pos=context.target_pos), keep
 
     def score_worlds(self, context, worlds):
-        """Score de la cible dans chaque monde (contexte modifié), par lots."""
+        """Score the target in each modified context in batches."""
         built = [self._world(context, w) for w in worlds]
         p, logits = [], []
         start = 0
@@ -162,7 +153,7 @@ class M1Scorer:
         times = self.times[chosen]
         if added:
             nodes = context.original_node_indices.numpy()
-            # Comptes nouveaux : identifiants négatifs, absents du graphe.
+            # Negative indices represent new accounts outside the original graph.
             account = [int(nodes[a]) if a >= 0 else a for t in added for a in (t.source, t.target)]
             source = np.concatenate([source, account[0::2]])
             destination = np.concatenate([destination, account[1::2]])
@@ -172,7 +163,7 @@ class M1Scorer:
         return [values[name] for name in DESCRIPTORS]
 
     def score_worlds(self, context, worlds):
-        """Score de la cible dans chaque monde ; descripteurs calculés une fois par structure."""
+        """Score the target in each modified context, computing descriptors once per structure."""
         original = context.edge_attr[int(context.target_pos)].numpy().astype(np.float64)
         cache, rows = {}, []
         for world in worlds:

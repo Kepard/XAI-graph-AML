@@ -1,5 +1,5 @@
-# Itération 4 : expliquer les prédictions de M1 et M2 (modèles de l'itération 3, données de
-# l'itération 2, protocole strict). Le protocole est fixé ici avant tout résultat.
+# Iteration 4 explains M1 and M2 from iteration 3 on the strict iteration 2 data.
+# This protocol was fixed before measuring results.
 seed: 42
 data:
   processed: data/processed/iter2
@@ -11,27 +11,27 @@ training:
   device: cpu
   threads: 2
   max_context_edges: 1000
-# Modèles choisis à l'itération 3 sur la seule validation.
+# The models were selected using only iteration 3 validation results.
 models:
   M2: {kind: m2, run: outputs/iter3/m2/seed43}
   M1: {kind: m1, run: outputs/iter3/m1/seed42}
 descriptors: outputs/iter3/descriptors.parquet
 cohort:
-  # Tous les blanchiments du test de l'ensemble commun (contexte M2 admissible), et des
-  # fausses alertes de chaque modèle au seuil choisi sur la validation (F1 maximal).
+  # Use all eligible test laundering cases (with an M2 context) and sampled false
+  # alerts per model, using the threshold that maximizes validation F1.
   false_alerts: 50
 explanation:
-  # Budget : transactions du contexte (la cible n'en fait pas partie).
+  # The budget counts context transactions, excluding the target.
   budget: 5
-  # Témoin E0 : tirages aléatoires de même taille que chaque explication.
+  # E0 draws random evidence of the same size as each explanation.
   random_repeats: 10
-  # E5 : lignes de train tirées une fois pour remplacer un groupe d'attributs.
+  # E5 draws training rows once and uses them to replace feature groups.
   attribute_draws: 10
   path_cap: 1000
-  # Stabilité : retrait de 5 % (au moins 1) des transactions licites hors explication.
+  # Test stability by removing 5% (at least one) of uncited legitimate transactions.
   perturbation: {fraction: 0.05, repeats: 3}
   bootstrap: 1000
-  # E3 : PGExplainer sur M2, deux graines pour la stabilité entre graines.
+  # Fit PGExplainer for M2 with two seeds to measure seed stability.
   pg:
     seeds: [42, 43]
     training_cases: 64

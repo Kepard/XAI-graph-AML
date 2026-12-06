@@ -1,12 +1,9 @@
-"""Cohorte expliquée et ingrédients partagés par les expériences d'explication.
+"""Shared setup for the explanation experiments.
 
-- `resolve_models` : exécution de meilleure AP de validation, quand la configuration ne
-  fixe pas l'exécution à expliquer ;
-- `load_predictions` : prédictions des modèles, seuil choisi sur la validation de
-  l'ensemble commun (cibles dont M2 construit le contexte) ;
-- `choose_cohort` : tous les blanchiments du test et des fausses alertes de chaque modèle ;
-- `train_pg` : PGExplainer entraîné sur des contextes de train, détecteur figé ;
-- `pattern_index` : type de motif et partenaires de motif de chaque transaction.
+Resolve models by validation AP, load predictions and validation thresholds
+on the common cohort, and choose test positives and false alerts for each
+model. Train PGExplainer on training contexts with the detector frozen.
+Index the ground-truth pattern types and other members for each transaction.
 """
 
 import json
@@ -23,8 +20,9 @@ SPLITS = ("validation", "test")
 
 
 def resolve_models(config):
-    """Pour une famille marquée `select: best_validation_ap`, fixe `run` à l'exécution de
-    meilleure AP de validation dans `models.json` (le test n'est pas regardé)."""
+    """For a model family with select: best_validation_ap, set run to the
+    highest-validation-AP run recorded in models.json.
+    """
     for spec in config["models"].values():
         if spec.get("select") != "best_validation_ap" or "run" in spec:
             continue
@@ -36,7 +34,7 @@ def resolve_models(config):
 
 
 def load_predictions(config):
-    """Prédictions de l'itération 3, seuil de validation sur l'ensemble commun (M2)."""
+    """Load iteration 3 predictions and validation thresholds for the common M2 cohort."""
     runs = {name: {split: pd.read_csv(ROOT / spec["run"] / f"{split}_predictions.csv")
                    for split in SPLITS} for name, spec in config["models"].items()}
     m2 = next(n for n, spec in config["models"].items() if spec["kind"] == "m2")
@@ -60,7 +58,7 @@ def choose_cohort(test, thresholds, scores, count, seed):
 
 
 def train_pg(model, index, train_indices, cfg, seed, device):
-    """PGExplainer sur des contextes de train (moitié positifs) ; M2 reste figé."""
+    """Train PGExplainer on training contexts, half positive, with M2 frozen."""
     rng = np.random.default_rng(seed)
     labels = index.graph.y.numpy()
     order = rng.permutation(np.asarray(train_indices))
@@ -91,7 +89,7 @@ def train_pg(model, index, train_indices, cfg, seed, device):
 
 
 def pattern_index(path, tx_ids, timestamps):
-    """Type de motif et partenaires de motif (toutes tentatives) de chaque transaction."""
+    """Return each transaction's pattern type and other members across all attempts."""
     patterns = pd.read_parquet(path)
     members = patterns.groupby("attempt").tx_id.apply(set).to_dict()
     kinds = patterns.drop_duplicates("tx_id").set_index("tx_id").pattern_type.to_dict()

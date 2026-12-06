@@ -1,13 +1,8 @@
-"""Refaire les explications de l'itération 5 à k = 5 avec les autres graines des modèles (7b).
+"""Repeat the iteration 5 explanations at k = 5 with alternate model seeds (7b).
 
-Pour chaque paire de graines de la configuration, les modèles de l'itération 3 de ces
-graines sont expliqués exactement comme à l'itération 5 :
-- même boucle (`xai_aml.explain_run`) ;
-- même cohorte de blanchiments, et 50 fausses alertes de chaque modèle ;
-- PGExplainer ré-entraîné sur le M2 de la graine.
-
-La justesse est recalculée en Cypher et comparée à Python. Il n'y a pas de stabilité sous
-perturbation, à cause du coût.
+Keep the common positive cohort and 50 false alerts per model.
+Retrain PGExplainer for each M2 checkpoint, verify Cypher correctness
+against Python, and omit perturbation stability for this run.
 """
 
 import argparse
@@ -25,7 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/iter7.yaml")
     parser.add_argument("--limit", type=int, default=None,
-                        help="Essai rapide : seulement les N premières cibles de chaque modèle")
+                        help="Quick check: use only the first N targets per model")
     args = parser.parse_args()
     base = load_config(args.config)
     scfg = base["seeds"]
@@ -63,7 +58,7 @@ def main():
                        "descriptors_match_cypher": True,
                        "identity_mask_matches_predictions": True, "model_unchanged": True,
                        "correctness_cypher_matches_python": checked}})
-        print(f"{label} : {len(records)} explications, justesse vérifiée sur {checked}, "
+        print(f"{label}: {len(records)} explanations, correctness verified on {checked}, "
               f"{time.perf_counter() - started:.0f} s", flush=True)
 
 

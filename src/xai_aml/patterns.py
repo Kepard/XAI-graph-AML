@@ -1,8 +1,4 @@
-"""Vérité terrain IBM : tentatives de blanchiment regroupées par motif.
-
-Ces informations servent uniquement à évaluer les explications. Elles ne sont jamais
-jointes au tableau des transactions qui alimente les modèles.
-"""
+"""Parse IBM's ground truth for laundering attempts grouped by pattern."""
 
 import re
 
@@ -12,7 +8,7 @@ from xai_aml.data import COLUMNS, canonical_frame
 
 PATTERN_TYPES = ("FAN-OUT", "FAN-IN", "CYCLE", "GATHER-SCATTER", "SCATTER-GATHER",
                  "STACK", "BIPARTITE", "RANDOM")
-# Toutes les colonnes IBM sauf le label : deux virements identiques restent ambigus.
+# Match all IBM columns except the label. Identical transfers are ambiguous.
 KEY = ["timestamp", "from_bank", "from_account", "to_bank", "to_account", "amount_received",
        "receiving_currency", "amount_paid", "payment_currency", "payment_format"]
 _BEGIN = re.compile(r"^BEGIN LAUNDERING ATTEMPT - ([A-Z-]+)(?::\s*(.*))?$")
@@ -20,7 +16,7 @@ _END = re.compile(r"^END LAUNDERING ATTEMPT - ([A-Z-]+)$")
 
 
 def parse_patterns(text):
-    """Une ligne par transaction de motif, avec le numéro de tentative et son type."""
+    """Return one row per pattern transaction with its attempt number and type."""
     rows, attempts, current = [], [], None
     for number, line in enumerate(text.splitlines(), start=1):
         line = line.strip()
@@ -28,24 +24,24 @@ def parse_patterns(text):
             continue
         if begin := _BEGIN.match(line):
             if current is not None:
-                raise ValueError(f"Ligne {number} : tentative précédente non terminée.")
+                raise ValueError(f"Line {number}: the previous attempt has no closing marker.")
             if begin.group(1) not in PATTERN_TYPES:
-                raise ValueError(f"Ligne {number} : motif inconnu {begin.group(1)}.")
+                raise ValueError(f"Line {number}: unknown pattern {begin.group(1)}.")
             current = {"attempt": len(attempts), "pattern_type": begin.group(1),
                        "pattern_detail": (begin.group(2) or "").strip()}
             attempts.append(current)
         elif end := _END.match(line):
             if current is None or end.group(1) != current["pattern_type"]:
-                raise ValueError(f"Ligne {number} : fin de tentative incohérente.")
+                raise ValueError(f"Line {number}: the attempt's closing marker does not match.")
             current = None
         else:
             fields = line.split(",")
             if current is None or len(fields) != len(COLUMNS):
-                raise ValueError(f"Ligne {number} : transaction hors tentative ou mal formée.")
+                raise ValueError(f"Line {number}: a transaction is outside an attempt or malformed.")
             rows.append({"attempt": current["attempt"], "line": number,
                          **dict(zip(COLUMNS, fields))})
     if current is not None:
-        raise ValueError("Dernière tentative non terminée.")
+        raise ValueError("The final attempt has no closing marker.")
     raw = pd.DataFrame(rows, columns=["attempt", "line", *COLUMNS])
     lines = pd.concat([raw[["attempt", "line"]], canonical_frame(raw)], axis=1)
     return lines, pd.DataFrame(attempts)
@@ -56,11 +52,10 @@ def read_patterns(path):
 
 
 def match_patterns(lines, frame, start, end):
-    """Rattacher chaque ligne de motif de la fenêtre à exactement une transaction.
+    """Match each pattern line in the window to exactly one transaction.
 
-    Renvoie une ligne par rattachement (attempt, tx_id, split) et un rapport chiffré.
-    Une ligne correspondant à plusieurs transactions identiques est déclarée ambiguë
-    et n'est pas rattachée, plutôt que d'être attribuée arbitrairement.
+    Return one row per match (attempt, tx_id, split) and a numeric report.
+    Treat multiple matches for a line as ambiguous and leave it unmatched.
     """
     inside = lines[(lines.timestamp >= int(start.timestamp()))
                    & (lines.timestamp < int(end.timestamp()))]
@@ -70,7 +65,7 @@ def match_patterns(lines, frame, start, end):
     unique_lines = counts.index[counts == 1]
     matches = candidates[candidates.line.isin(unique_lines)]
     if matches.tx_id.duplicated().any():
-        raise ValueError("Une transaction est rattachée à plusieurs lignes de motif.")
+        raise ValueError("A transaction matches multiple pattern lines.")
     positives = frame[frame.label == 1]
     report = {
         "lines_total": len(lines),
@@ -87,7 +82,7 @@ def match_patterns(lines, frame, start, end):
 
 
 def pattern_summary(frame, matches, attempts):
-    """Positifs par partition : par motif, et hors motif (« non classés »)."""
+    """Count positives per split by pattern and count those outside recorded patterns."""
     typed = matches.merge(attempts[["attempt", "pattern_type"]], on="attempt")
     summary = {}
     for split in ("train", "validation", "test"):
@@ -103,7 +98,7 @@ def pattern_summary(frame, matches, attempts):
 
 
 def pattern_records(matches, lines, attempts, dataset_id, patterns_sha256):
-    """Un nœud :Pattern par tentative présente (au moins en partie) dans la fenêtre."""
+    """Build a Pattern node for each attempt at least partly visible in the window."""
     totals = lines.groupby("attempt").size()
     records = []
     for attempt, part in matches.groupby("attempt"):

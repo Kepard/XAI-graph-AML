@@ -1,9 +1,9 @@
-"""Tableaux et figures de l'itération 5 à partir de `explanations.parquet` (explain_budget.py).
+"""Build iteration 5 tables and figures from explanations.parquet.
 
-Strate principale : les blanchiments dont le contexte a plus de 5 candidats, comme à
-l'itération 4. Le jalon J5 compare, à k = 5, G-complète à la règle fixe E1+E5 en gain
-J = Fid+ − Fid− (log-odds, Fid− complète), avec un IC à 95 % par bootstrap apparié, et
-demande un temps médian inférieur à 1 s par explication.
+The main cohort has more than five context candidates per laundering
+transaction. J5 compares G-full to E1+E5 at k = 5 using full log-odds
+J = Fid+ − Fid−, a paired 95% bootstrap interval, and median time
+below one second per explanation.
 """
 
 import argparse
@@ -15,7 +15,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
-from explanation_report import clean, fmt, group_of, share  # noqa: E402
+from explanation_report import clean, display_name, fmt, group_of, share  # noqa: E402
 
 from xai_aml.common import ROOT, load_config, write_json  # noqa: E402
 from xai_aml.explanation_quality import bootstrap_ci  # noqa: E402
@@ -23,24 +23,24 @@ from xai_aml.explanation_quality import bootstrap_ci  # noqa: E402
 FIXED = ["E0", "E1", "E2", "E3", "E5", "E1+E5"]
 GUIDED = ["G-structure", "G-complète"]
 ORDER = [*FIXED, *GUIDED, "G*"]
-# Une couleur par stratégie, la même dans toutes les figures (palette validée, mode clair).
+# Use one color per strategy across figures.
 COLORS = {"E0": "#e34948", "E1": "#2a78d6", "E2": "#eb6834", "E3": "#1baf7a",
           "G-structure": "#008300", "E5": "#eda100", "E1+E5": "#e87ba4",
           "G-complète": "#6250d6"}
 MARKERS = {"E0": "o", "E1": "s", "E2": "^", "E3": "D", "G-structure": "P", "E5": "v",
            "E1+E5": "X", "G-complète": "*"}
 PANELS = {"structure": (["E0", "E1", "E2", "E3", "G-structure"], "gain_fixed",
-                        "J à attributs fixes (log-odds)"),
+                        "Fixed-feature J (log-odds)"),
           "complète": (["E1", "E5", "E1+E5", "G-complète"], "gain",
-                       "J complet (log-odds)")}
+                       "Full J (log-odds)")}
 INK, MUTED, GRID, SURFACE = "#0b0b0b", "#898781", "#e1e0d9", "#fcfcfb"
 
 
 def with_e3_mean(frame, keys=("model", "tx_id", "budget")):
-    """E3 rapporté sur ses deux graines : moyenne par cible des deux explicateurs.
+    """Average the two E3 seeds per target.
 
-    `keys` identifie une explication (l'itération 6b y ajoute la sorte et le niveau de
-    leurres)."""
+    keys identifies explanations. Iteration 6b also uses decoy kind and level.
+    """
     keys = list(keys)
     e3 = frame[frame.strategy.isin(["E3", "E3 graine 43"])]
     if e3.empty:
@@ -57,7 +57,7 @@ def summary(part):
             "random_gain_fixed", "random_gain", "size", "n_transactions", "accounts",
             "characterization", "seconds", "model_calls"]
     out = {key: share(part[key].dropna()) for key in keys}
-    # Justesse : comme à l'itération 4, sur les cibles qui ont un partenaire de motif visible.
+    # Evaluate correctness on targets with a visible pattern member.
     visible = part[part.mates_context.fillna(0) > 0]
     out.update(n=len(part), small=share((part["size"] <= 7).astype(float)),
                connected=share(part.connected.astype(float)),
@@ -71,9 +71,9 @@ def summary(part):
 
 
 def main_table(frame, models, budget):
-    head = ("| Modèle | Stratégie | n | Fid+ | Fid− fixe | Fid− complète | J fixe | J complet "
-            "| J témoin | Éléments | Transactions | ≤ 7 | Connexe | Précision | Rappel "
-            "| Temps (ms) | Appels | Jaccard perturb. |")
+    head = ("| Model | Strategy | n | Fid+ | Fixed Fid− | Full Fid− | Fixed-feature J | Full J "
+            "| Control J | Items | Transactions | ≤ 7 | Connected | Precision | Recall "
+            "| Time (ms) | Model calls | Perturbed Jaccard |")
     lines, out = [head, "|" + "---|" * 18], {}
     for model in models:
         for strategy in ORDER:
@@ -86,7 +86,7 @@ def main_table(frame, models, budget):
             witness = s["random_gain"] if strategy not in ("E0", "E1", "E2", "E3", "G-structure") \
                 else s["random_gain_fixed"]
             lines.append(
-                f"| {model} | {strategy} | {s['n']} | {fmt(s['fid_plus_logit'], 2)} "
+                f"| {model} | {display_name(strategy)} | {s['n']} | {fmt(s['fid_plus_logit'], 2)} "
                 f"| {fmt(s['fid_minus_fixed_logit'], 2)} | {fmt(s['fid_minus_logit'], 2)} "
                 f"| {fmt(s['gain_fixed'], 2)} | {fmt(s['gain'], 2)} | {fmt(witness, 2)} "
                 f"| {fmt(s['size'], 1)} | {fmt(s['n_transactions'], 1)} | {fmt(s['small'], 2)} "
@@ -114,13 +114,13 @@ def curves(frame, models, budgets):
 
 
 def curve_table(points, models, budgets, key, strategies):
-    lines = ["| Modèle | Stratégie | " + " | ".join(f"k = {k}" for k in budgets) + " |",
+    lines = ["| Model | Strategy | " + " | ".join(f"k = {k}" for k in budgets) + " |",
              "|" + "---|" * (len(budgets) + 2)]
     for model in models:
         for strategy in strategies:
             cells = [fmt(points.get(f"{model}:{strategy}:{k}", {}).get(key), 2) for k in budgets]
             if any(c != "—" for c in cells):
-                lines.append(f"| {model} | {strategy} | " + " | ".join(cells) + " |")
+                lines.append(f"| {model} | {display_name(strategy)} | " + " | ".join(cells) + " |")
     return lines
 
 
@@ -137,7 +137,7 @@ def style(ax):
 
 
 def plot_curves(points, models, budgets, key_of, panels, path, ylabel_of, title):
-    """Petits multiples : une ligne par modèle, une colonne par comparaison."""
+    """Plot one row per model and one column per comparison."""
     fig, axes = plt.subplots(len(models), len(panels), figsize=(7.0, 2.6 * len(models)),
                              squeeze=False, facecolor=SURFACE)
     x = np.arange(len(budgets))
@@ -152,12 +152,12 @@ def plot_curves(points, models, budgets, key_of, panels, path, ylabel_of, title)
                     continue
                 ax.plot(x, y, color=COLORS[strategy], linewidth=2, solid_capstyle="round",
                         solid_joinstyle="round", marker=MARKERS[strategy], markersize=6,
-                        markeredgecolor=SURFACE, markeredgewidth=1.5, label=strategy)
+                        markeredgecolor=SURFACE, markeredgewidth=1.5, label=display_name(strategy))
             ax.set_xticks(x, [str(k) for k in budgets])
-            ax.set_title(f"{model} — {panel}", fontsize=9, color=INK, loc="left")
+            ax.set_title(f"{model} — {display_name(panel)}", fontsize=9, color=INK, loc="left")
             ax.set_ylabel(ylabel_of(panel), fontsize=8, color="#52514e")
             if i == len(models) - 1:
-                ax.set_xlabel("budget k (éléments)", fontsize=8, color="#52514e")
+                ax.set_xlabel("Budget k (items)", fontsize=8, color="#52514e")
             if i == 0:
                 ax.legend(fontsize=7, frameon=False, ncol=2, labelcolor="#52514e")
     fig.suptitle(title, fontsize=10, color=INK, x=0.01, ha="left")
@@ -168,8 +168,8 @@ def plot_curves(points, models, budgets, key_of, panels, path, ylabel_of, title)
 
 def star_table(frame, models):
     star = frame[frame.strategy == "G*"]
-    lines = ["| Modèle | Cible | n | Éléments (moyenne) | Médiane | ≤ 3 | Suffisance atteinte "
-             "| Avec format | Avec absence | Avec unité nommée | Avec transaction isolée |",
+    lines = ["| Model | Target | n | Mean items | Median | ≤ 3 | Sufficiency reached "
+             "| Includes format | Includes absence | Includes a named group | Includes a single transfer |",
              "|" + "---|" * 11]
     out = {}
     for model in models:
@@ -195,7 +195,7 @@ def star_table(frame, models):
                 "single": share(units.map(lambda u: any(n.startswith("transaction ")
                                                         for n in u)).astype(float))}
             out[f"{model}:{name}"] = stats
-            lines.append(f"| {model} | {name} | {stats['n']} | {fmt(stats['size'], 1)} "
+            lines.append(f"| {model} | {display_name(name)} | {stats['n']} | {fmt(stats['size'], 1)} "
                          f"| {fmt(stats['median'], 0)} | {stats['at_most_3']:.0%} "
                          f"| {stats['sufficient']:.0%} | {stats['format']:.0%} "
                          f"| {stats['absence']:.0%} | {stats['unit']:.0%} "
@@ -204,7 +204,7 @@ def star_table(frame, models):
 
 
 def units_by_pattern(frame, models):
-    """Éléments choisis par G* selon le type de motif (part des explications)."""
+    """Report the share of explanations citing each evidence type, by pattern."""
     star = frame[(frame.strategy == "G*") & (frame.cohort == "blanchiment")]
     kinds = {"format": lambda u: "format" in u, "ports": lambda u: "ports" in u,
              "montant": lambda u: "montant" in u,
@@ -214,7 +214,7 @@ def units_by_pattern(frame, models):
                                                     for n in u),
              "cycle ou chaîne": lambda u: any(n.startswith(("cycle", "chaîne")) for n in u),
              "transaction isolée": lambda u: any(n.startswith("transaction ") for n in u)}
-    lines = ["| Modèle | Motif | n | " + " | ".join(kinds) + " |", "|" + "---|" * (len(kinds) + 3)]
+    lines = ["| Model | Pattern | n | " + " | ".join(map(display_name, kinds)) + " |", "|" + "---|" * (len(kinds) + 3)]
     out = {}
     for model in models:
         part = star[star.model == model]
@@ -227,15 +227,15 @@ def units_by_pattern(frame, models):
             units = rows.units.map(list)
             values = {name: share(units.map(test).astype(float)) for name, test in kinds.items()}
             out[f"{model}:{pattern}"] = {"n": len(rows), **values}
-            lines.append(f"| {model} | {pattern} | {len(rows)} | "
+            lines.append(f"| {model} | {display_name(pattern)} | {len(rows)} | "
                          + " | ".join(f"{v:.0%}" for v in values.values()) + " |")
     return lines, out
 
 
 def milestone(frame, models, repeats, seed):
     rng = np.random.default_rng(seed)
-    result, lines = {}, ["| Modèle | Comparaison | Différence de J | IC à 95 % | n "
-                         "| Temps médian (ms) |", "|---|---|---|---|---|---|"]
+    result, lines = {}, ["| Model | Comparison | J difference | 95% CI | n "
+                         "| Median time (ms) |", "|---|---|---|---|---|---|"]
     for model in models:
         part = frame[(frame.model == model) & (frame.budget == 5)].set_index(["strategy", "tx_id"])
         pairs = (("G-complète", "E1+E5", "gain"), ("G-complète", "E5", "gain"),
@@ -249,7 +249,7 @@ def milestone(frame, models, repeats, seed):
             ci = bootstrap_ci(diff, repeats, rng)
             ci["median_seconds"] = float(part.loc[guided].seconds.median())
             result[f"{model}:{guided}-{fixed}"] = ci
-            lines.append(f"| {model} | {guided} − {fixed} ({key}) | {fmt(ci['mean'], 2)} "
+            lines.append(f"| {model} | {display_name(guided)} − {fixed} ({key}) | {fmt(ci['mean'], 2)} "
                          f"| [{fmt(ci['low'], 2)} ; {fmt(ci['high'], 2)}] | {ci['n']} "
                          f"| {fmt(1000 * ci['median_seconds'], 0)} |")
     met = any(v["low"] > 0 and v["median_seconds"] < 1.0 for key, v in result.items()
@@ -278,18 +278,18 @@ def main():
     panels = {name: strategies for name, (strategies, _, _) in PANELS.items()}
     plot_curves(points, models, budgets, lambda p: PANELS[p][1], panels,
                 figures / "gain_budget.png", lambda p: PANELS[p][2],
-                "Gain J = Fid+ − Fid− selon le budget (blanchiments, contexte > 5)")
+                "Gain J = Fid+ − Fid− by budget (laundering cases, context > 5)")
     plot_curves(points, models, budgets, lambda p: "recall",
                 {"justesse": ["E0", "E1", "E2", "E3", "G-structure", "G-complète"]},
-                figures / "recall_budget.png", lambda p: "rappel du motif visible",
-                "Justesse selon le budget (blanchiments de motif, contexte > 5)")
+                figures / "recall_budget.png", lambda p: "Visible pattern recall",
+                "Correctness by budget (laundering patterns, context > 5)")
     star_lines, star_out = star_table(frame, models)
     pattern_lines, pattern_out = units_by_pattern(frame, models)
     j5, j5_met, j5_lines = milestone(main, models, config["explanation"]["bootstrap"],
                                      config["seed"])
     detected = main[main.detected & ((main.budget == 5) | (main.strategy == "G*"))]
-    decision_lines = ["| Modèle | Stratégie | n | Alerte perdue sans E | Gardée avec E seule "
-                      "(complète) | Gardée avec E seule (attributs fixes) |",
+    decision_lines = ["| Model | Strategy | n | Alert lost without E | Kept with E alone "
+                      "(full) | Kept with E alone (fixed features) |",
                       "|---|---|---|---|---|---|"]
     decision_out = {}
     for model in models:
@@ -300,7 +300,7 @@ def main():
             values = [share(rows[c].astype(float)) for c in
                       ("alert_lost_on_removal", "alert_kept_alone", "alert_kept_alone_fixed")]
             decision_out[f"{model}:{strategy}"] = {"n": len(rows), "values": values}
-            decision_lines.append(f"| {model} | {strategy} | {len(rows)} | "
+            decision_lines.append(f"| {model} | {display_name(strategy)} | {len(rows)} | "
                                   + " | ".join(f"{v:.0%}" for v in values) + " |")
     e3 = pd.read_parquet(out / "explanations.parquet")
     e3 = e3[(e3.strategy == "E3") & (e3.cohort == "blanchiment") & (e3.n_candidates > 5)]
@@ -317,33 +317,33 @@ def main():
     }
     write_json(out / "explanations.json", clean(report))
     text = [
-        f"Budgets k = {budgets} (éléments : transactions, groupes d'attributs, absences). "
-        f"Cohorte de l'itération 4 : {run['cohort']['positives']} blanchiments et des fausses "
+        f"Budgets k = {budgets} count transactions, feature groups, and absences. "
+        f"Iteration 4 includes {run['cohort']['positives']} laundering cases and false "
         f"alertes ({', '.join(f'{m} {n}' for m, n in run['cohort']['false_alerts'].items())}). "
-        f"Délais des transactions fictives : {run['absence_delays_seconds']} s. E3 : moyenne "
-        "des deux graines.", "",
-        "## À k = 5, blanchiments dont le contexte a plus de 5 candidats", "",
-        "Fid+, Fid− et J en log-odds ; J témoin : tirage aléatoire de même composition "
-        "(à attributs fixes pour les stratégies structurelles, complet sinon). G* : budget "
-        "variable, jusqu'à 20.", "", *main_lines, "",
-        "## J à attributs fixes selon k", "",
+        f"Synthetic transaction delays are {run['absence_delays_seconds']} seconds. E3 averages "
+        "two seeds.", "",
+        "## k = 5 for laundering targets with more than five context candidates", "",
+        "Fid+, Fid−, and J are log-odds differences. The control J uses random evidence of the same composition "
+        "(fixed features for structural strategies and full J otherwise). G* uses a variable budget "
+        "up to 20 items.", "", *main_lines, "",
+        "## Fixed-feature J by budget", "",
         *curve_table(points, models, budgets, "gain_fixed", [*FIXED, *GUIDED]), "",
-        "## J complet selon k", "",
+        "## Full J by budget", "",
         *curve_table(points, models, budgets, "gain", [*FIXED, *GUIDED]), "",
-        "## Rappel du motif visible selon k", "",
+        "## Visible pattern recall by budget", "",
         *curve_table(points, models, budgets, "recall", ["E0", "E1", "E2", "E3", *GUIDED]), "",
-        "## Temps par explication (ms) selon k", "",
+        "## Time per explanation (ms) by budget", "",
         *curve_table({key: {**v, "seconds": 1000 * v["seconds"]} for key, v in points.items()},
                      models, budgets, "seconds", [*FIXED, *GUIDED]), "",
-        "## Décision au seuil (blanchiments détectés, contexte > 5 ; k = 5 et G*)", "",
+        "## Decisions at the threshold (detected laundering, context > 5, k = 5 and G*)", "",
         *decision_lines, "",
-        f"## Jalon J5 : {'atteint' if j5_met else 'non atteint'}", "", *j5_lines, "",
-        "## G* : taille nécessaire pour garder 90 % du score (toute la cohorte)", "",
+        f"## Milestone J5 : {'met' if j5_met else 'unmet'}", "", *j5_lines, "",
+        "## G* size needed to preserve 90% of the score (entire cohort)", "",
         *star_lines, "",
-        "## Éléments choisis par G* selon le motif (blanchiments)", "", *pattern_lines, "",
-        f"## Stabilité de E3 entre graines (Jaccard, contexte > 5) : "
+        "## Evidence cited by G* by laundering pattern", "", *pattern_lines, "",
+        f"## E3 stability across seeds (Jaccard, context > 5) : "
         f"{ {k: round(v, 2) for k, v in seed_jaccard.items()} }", "",
-        "Figures : `figures/gain_budget.png`, `figures/recall_budget.png`.",
+        "Figures `figures/gain_budget.png`, `figures/recall_budget.png`.",
     ]
     (out / "explanations.md").write_text("\n".join(text) + "\n")
     print("\n".join(text))

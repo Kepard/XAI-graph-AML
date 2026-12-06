@@ -1,4 +1,4 @@
-"""Télécharge HI-Small (transactions et motifs) depuis la source publique, avec SHA-256."""
+"""Download the public HI-Small transactions and patterns and verify their SHA-256."""
 
 import hashlib
 import json
@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BASE_URL = ("https://www.kaggle.com/api/v1/datasets/download/"
             "ealtman2019/ibm-transactions-for-anti-money-laundering-aml/")
-# Fichier, début attendu du contenu, manifeste d'empreinte.
+# Filename, expected content prefix, and checksum manifest.
 SOURCES = [
     ("HI-Small_Trans.csv", b"Timestamp,From Bank,Account,", "download.json"),
     ("HI-Small_Patterns.txt", b"BEGIN LAUNDERING ATTEMPT", "patterns_download.json"),
@@ -25,8 +25,8 @@ def download(name, expected_prefix, manifest_name, folder):
         with target.open("rb") as f:
             actual = hashlib.file_digest(f, "sha256").hexdigest()
         if actual != expected:
-            raise ValueError(f"{name} ne correspond plus à son empreinte.")
-        print(f"Fichier déjà présent et vérifié : {name}", flush=True)
+            raise ValueError(f"{name} no longer matches its saved checksum.")
+        print(f"Verified existing file: {name}", flush=True)
         return
     url = BASE_URL + name
     partial = target.with_name(target.name + ".part")
@@ -36,7 +36,7 @@ def download(name, expected_prefix, manifest_name, folder):
     with urllib.request.urlopen(url, timeout=60) as response, partial.open("wb") as f:
         prefix = response.read(1024)
         if not prefix.startswith(expected_prefix):
-            raise ValueError(f"La réponse n'est pas le fichier IBM attendu : {name}.")
+            raise ValueError(f"The response did not contain the expected IBM file {name}.")
         f.write(prefix)
         digest.update(prefix)
         size += len(prefix)
@@ -45,7 +45,7 @@ def download(name, expected_prefix, manifest_name, folder):
             digest.update(chunk)
             size += len(chunk)
             if time.monotonic() - last > 10:
-                print(f"{name} : {size / 1_000_000:.0f} Mo", flush=True)
+                print(f"{name}: {size / 1_000_000:.0f} MB", flush=True)
                 last = time.monotonic()
     partial.replace(target)
     manifest.write_text(json.dumps({
@@ -53,7 +53,7 @@ def download(name, expected_prefix, manifest_name, folder):
         "sha256": digest.hexdigest(),
         "downloaded_at": datetime.now(timezone.utc).isoformat(),
     }, indent=2) + "\n")
-    print(f"Téléchargement terminé : {name}, {size / 1_000_000:.1f} Mo ; SHA-256 enregistré.")
+    print(f"Downloaded {name} ({size / 1_000_000:.1f} MB) and recorded its SHA-256.")
 
 
 def main():

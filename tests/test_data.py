@@ -49,7 +49,7 @@ def test_context_and_batch_target_alignment(transactions):
 
 def test_duplicate_ids_rejected(transactions):
     import pytest
-    with pytest.raises(ValueError, match="dupliqués"):
+    with pytest.raises(ValueError, match="duplicate IDs"):
         validate_frame(pd.concat([transactions, transactions.iloc[:1]], ignore_index=True))
 
 
@@ -61,7 +61,7 @@ def test_frozen_encoder_rebuilds_the_test_graph(transactions):
         for key in ("x", "edge_index", "edge_attr", "y", "timestamps", "target_indices"):
             assert torch.equal(rebuilt[key], expected[key]), key
         assert rebuilt.tx_ids == expected.tx_ids and rebuilt.account_ids == expected.account_ids
-    # L'encodeur n'est pas réajusté : une transaction ajoutée garde la normalisation du train.
+    # A new transaction uses the training normalization without refitting the encoder.
     extra = transactions.iloc[[3]].assign(tx_id="fixture:extra", amount_received=1e6)
     rebuilt = build_test_graph(pd.concat([transactions, extra]), encoder, "strict")
     assert torch.equal(rebuilt.edge_attr[:4, 1], graphs["test"].edge_attr[:, 1])

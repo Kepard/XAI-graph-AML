@@ -1,15 +1,10 @@
-"""Qualité d'une explication structurelle : fidélité, taille, forme, stabilité.
+"""Compute fidelity, size, shape, and stability of graph explanations.
 
-Une explication E est un ensemble de transactions du contexte G de la cible (la cible
-n'en fait jamais partie). Avec f le score illicite du modèle :
-
-- Fid+ = f(G) − f(G \\ E) : E est nécessaire si son retrait fait baisser le score ;
-- Fid− = f(G) − f(E ∪ cible) : E est suffisante si elle seule conserve le score.
-
-Fid+ est la `comprehensiveness` du prototype, Fid− son `sufficiency_gap`, mais calculés
-ici sur p(illicite) et non sur la classe prédite. Les mêmes écarts sont donnés en
-log-odds, car les scores sont très concentrés près de 0 et de 1. Chaque explication est
-comparée à des tirages aléatoires de même taille dans le contexte (témoin E0).
+For context G and evidence E excluding the target, Fid+ measures the
+score drop when E is removed. Fid− measures the drop when only E and
+the target are kept. These generalize the prototype's comprehensiveness
+and sufficiency gap using the illicit class score. Report probability
+and log-odds differences and compare with size-matched random evidence.
 """
 
 from dataclasses import dataclass
@@ -26,11 +21,10 @@ def _candidates(context):
 
 
 def fidelity(scorer, context, selections, repeats, rng, extra_sizes=()):
-    """Fidélité de chaque sélection (positions dans le contexte) et témoins aléatoires.
+    """Evaluate context selections and size-matched random controls.
 
-    Renvoie `(reference, metrics, random)` : scores du contexte complet et de la cible
-    seule ; métriques par sélection ; pour chaque taille, la moyenne de `repeats` tirages
-    aléatoires de cette taille et les tirages eux-mêmes.
+    Return the original and target-only scores, metrics for each selection,
+    and random draws and mean metrics for each selection size.
     """
     n, target = context.num_edges, int(context.target_pos)
     candidates = _candidates(context)
@@ -45,7 +39,7 @@ def fidelity(scorer, context, selections, repeats, rng, extra_sizes=()):
 
     for positions in selections.values():
         if target in positions or len(set(positions)) != len(positions):
-            raise ValueError("Une explication exclut la cible et les doublons.")
+            raise ValueError("An explanation must exclude the target and duplicates.")
         masks += keep_remove(positions)
     sizes = sorted({len(p) for p in selections.values()} | set(extra_sizes))
     draws = {size: [rng.choice(candidates, size, replace=False).tolist()
@@ -73,13 +67,13 @@ def fidelity(scorer, context, selections, repeats, rng, extra_sizes=()):
         random[size] = {key: float(np.mean([r[key] for r in rows])) for key in rows[0]}
         random[size]["draws"] = positions
         row += 2 * len(positions)
-    if 0 in sizes:  # Explication vide : son témoin est elle-même.
+    if 0 in sizes:  # The empty explanation is its own control.
         random[0] = {**gaps(1, 0), "draws": [[]]}
     return reference, metrics, random
 
 
 def decision(p_original, p_keep, p_remove, threshold):
-    """Indicateurs au seuil de décision : alerte perdue sans E, conservée avec E seule."""
+    """Record whether the alert drops without E and whether it survives with E alone."""
     detected = p_original >= threshold
     return {"detected": bool(detected),
             "alert_lost_on_removal": bool(detected and p_remove < threshold),
@@ -87,7 +81,7 @@ def decision(p_original, p_keep, p_remove, threshold):
 
 
 def characterization(fid_plus, fid_minus):
-    """Moyenne harmonique de Fid+ et 1 − Fid− (GraphFramEx), bornées à [0, 1]."""
+    """Compute the GraphFramEx harmonic mean of Fid+ and 1 − Fid− clipped to [0, 1]."""
     necessity = min(max(fid_plus, 0.0), 1.0)
     sufficiency = 1.0 - min(max(fid_minus, 0.0), 1.0)
     total = necessity + sufficiency
@@ -95,12 +89,11 @@ def characterization(fid_plus, fid_minus):
 
 
 def shape(context, positions):
-    """Forme de E ∪ cible : comptes, connexité et motif nommé.
+    """Describe connectivity, accounts, and recognizable structure of E plus the target.
 
-    Motifs reconnus, dans cet ordre : `cycle` (E contient un chemin dirigé v⇝u que la
-    cible u→v referme) ; `éventail` (au moins trois contreparties distinctes du même
-    compte de la cible, dans le sens de la cible) ; `chaîne amont` (une transaction de E
-    arrive à l'émetteur u). Sinon `aucun`.
+    The stored shape keys are cycle, éventail (fan of at least three distinct
+    counterparties), chaîne amont (an inbound transfer to the sender), and
+    aucun (none), in order of precedence.
     """
     target = int(context.target_pos)
     u, v = context.edge_index[:, target].tolist()
@@ -121,7 +114,7 @@ def shape(context, positions):
 
 
 def perturbation(context, protected, fraction, rng):
-    """Positions de transactions licites à retirer, hors cible et hors `protected`."""
+    """Sample legitimate context positions except the target and protected items."""
     target = int(context.target_pos)
     licit = [i for i in range(context.num_edges)
              if i != target and i not in set(protected) and int(context.y[i]) == 0]
@@ -145,12 +138,13 @@ def bootstrap_ci(values, repeats, rng, level=0.95):
             "high": float(np.quantile(means, 1 - tail)), "n": len(values)}
 
 
-# Explications mixtes (itération 5) : transactions, groupes d'attributs, absences.
+# Mixed explanations include transactions, feature groups, and absences (iteration 5).
 
 @dataclass(frozen=True)
 class Elements:
-    """Éléments d'une explication : positions de transactions du contexte, groupes
-    d'attributs de la cible, propriétés d'absence. Le budget compte tous les éléments."""
+    """Explanation items include context transaction positions, target feature groups,
+    and absences. The budget counts all three kinds.
+    """
     transactions: tuple = ()
     attributes: tuple = ()
     absences: tuple = ()
@@ -175,14 +169,13 @@ def _replaced(row, donor, groups, names):
 
 
 def explanation_worlds(context, elements, groups, donors, contradict, complete=True):
-    """Mondes nécessaires à la fidélité d'une explication, et leurs rôles.
+    """Construct the perturbed inputs needed to evaluate fidelity.
 
-    - `undo` : transactions retirées, groupes cités remplacés par un donneur, absences
-      contredites par une transaction fictive (une variante par donneur) ;
-    - `keep_fixed` : seules les transactions citées (et la cible), attributs d'origine ;
-    - `keep` : idem, groupes d'attributs non cités remplacés par un donneur (`complete`).
-
-    Sans élément aléatoire (ni attribut ni absence), `undo` est un seul monde.
+    undo removes selected transactions, replaces selected features with
+    donor values, and contradicts cited absences. keep_fixed retains selected
+    transactions plus the target with original features. keep also replaces
+    uncited groups in full mode. Without randomized items (features or
+    absences), undo needs only one input.
     """
     target = int(context.target_pos)
     row = context.edge_attr[target].numpy()
@@ -217,10 +210,10 @@ def explanation_worlds(context, elements, groups, donors, contradict, complete=T
 
 def evaluate_explanations(scorer, context, explanations, groups, donors, contradict,
                           complete=True):
-    """Fidélités de plusieurs explications en un seul appel au modèle.
+    """Batch the fidelity evaluations for several explanations in one model call.
 
-    Fid+ défait tous les éléments ; Fid− (à attributs fixes, ou complète) ne garde
-    qu'eux. Le gain combine nécessité et suffisance : J = Fid+ − Fid−, en log-odds.
+    Fid+ undoes the evidence. Fixed-feature or full Fid− keeps the evidence.
+    J = Fid+ − Fid− combines necessity and sufficiency in log-odds.
     """
     worlds, owners, roles = [World()], [None], ["original"]
     for j, elements in enumerate(explanations):
@@ -253,10 +246,10 @@ def evaluate_explanations(scorer, context, explanations, groups, donors, contrad
 
 def composite_fidelity(scorer, context, elements, groups, donors, contradict, absences,
                        repeats, rng):
-    """Fidélité d'une explication et de son témoin aléatoire de même composition.
+    """Compare an explanation with random evidence of the same composition.
 
-    Le témoin tire autant de transactions du contexte, de groupes d'attributs et de
-    propriétés d'absence (parmi celles vraies pour la cible) que l'explication.
+    Each random draw matches counts of context transactions, feature groups,
+    and absences that hold for the target.
     """
     candidates = _candidates(context)
     draws = []
@@ -277,8 +270,8 @@ def composite_fidelity(scorer, context, elements, groups, donors, contradict, ab
     return out
 
 
-# Fidélité robuste (itération 7) : Zheng et al., « Towards Robust Fidelity for Evaluating
-# Explainability of GNNs », ICLR 2024, étendue aux éléments de l'itération 5.
+# Robust fidelity follows Zheng et al., "Towards Robust Fidelity for Evaluating
+# Explainability of GNNs" (ICLR 2024), extended to mixed explanations.
 
 ROBUST_KEYS = ("fid_plus", "fid_plus_logit", "fid_minus_fixed", "fid_minus_fixed_logit",
                "fid_minus", "fid_minus_logit", "gain_fixed", "gain")
@@ -286,7 +279,7 @@ ROBUST_KEYS = ("fid_plus", "fid_plus_logit", "fid_minus_fixed", "fid_minus_fixed
 
 def _robust_sample(context, row, elements, others, uncited, groups, donor, index, contradict,
                    alpha_plus, alpha_minus, rng):
-    """Les trois mondes d'un tirage : défaire (Fid+), garder à attributs fixes, garder (Fid−)."""
+    """Build undo, fixed-feature keep, and full keep inputs for one robust draw."""
     removed = [i for i in elements.transactions if rng.random() < alpha_plus]
     replaced = [g for g in elements.attributes if rng.random() < alpha_plus]
     contradicted = [a for a in elements.absences if rng.random() < alpha_plus]
@@ -305,18 +298,15 @@ def _robust_sample(context, row, elements, others, uncited, groups, donor, index
 
 def robust_fidelity(scorer, context, elements, groups, donors, contradict, absences,
                     alpha_plus, alpha_minus, samples, rng):
-    """Fidélité robuste d'une explication et de son témoin aléatoire de même composition.
+    """Evaluate robust fidelity and its composition-matched random baseline.
 
-    - Fid+ : chaque élément de E est défait avec la probabilité `alpha_plus` (transaction
-      retirée, groupe d'attributs remplacé par un donneur, absence contredite).
-    - Fid− : E est gardée ; chaque autre transaction du contexte l'est avec la probabilité
-      `alpha_minus`. En version complète, chaque groupe d'attributs non cité est en plus
-      remplacé avec la probabilité 1 − `alpha_minus`.
+    Undo each evidence item with probability alpha_plus. For sufficiency,
+    keep each uncited transaction with probability alpha_minus and, in full
+    mode, replace each uncited feature group with probability 1 − alpha_minus.
 
-    Le tirage m utilise le donneur m modulo leur nombre. Avec `alpha_plus` = 1,
-    `alpha_minus` = 0 et autant de tirages que de donneurs, on retrouve exactement
-    `evaluate_explanations`. Le témoin tire, à chaque tirage, une explication aléatoire de
-    même composition puis la même perturbation.
+    Cycle through evaluation donors. With alpha_plus = 1 and alpha_minus = 0,
+    recover classical fidelity. Each baseline draw matches the same evidence
+    composition and perturbation procedure.
     """
     target = int(context.target_pos)
     row = context.edge_attr[target].numpy()

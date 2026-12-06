@@ -1,11 +1,11 @@
-"""Faire varier le budget k des explications et construire l'explication guidée.
+"""Evaluate explanation budgets and the guided method.
 
-Même cohorte et mêmes modèles qu'à l'itération 4 (ou, pour une autre fenêtre, les modèles
-de meilleure AP de validation). Pour chaque budget k (en éléments : transactions, groupes
-d'attributs, propriétés d'absence), on compare les stratégies fixes (E0, E1, E2, E3 sur
-deux graines, E5, E1+E5) et la méthode guidée (G-structure, G-complète), puis G* (arrêt
-dès que l'explication seule garde 90 % du score). La boucle elle-même est dans
-`xai_aml.explain_run`. Les explications à k = 5 et G* sont enregistrées dans Neo4j.
+Use the same cohort and models as iteration 4 or select by validation
+AP on a new window. Compare E0, E1, E2, E3 with two seeds, E5, E1+E5,
+G-structure, G-full, and G*. The budget counts transactions, features,
+and absences. G* stops when it preserves 90% of the original score.
+The shared loop in xai_aml.explain_run stores the k = 5 and G* results
+in Neo4j.
 """
 
 import argparse
@@ -18,7 +18,7 @@ from xai_aml.explain_run import explain_cohort, prepare_setting, save_and_check
 
 
 def check_regression(records, path):
-    """À k = 5, E1, E2 et E3 redonnent les fidélités de l'itération 4."""
+    """Check that E1, E2, and E3 at k = 5 reproduce iteration 4 fidelity."""
     previous = pd.read_parquet(ROOT / path).set_index(["model", "strategy", "tx_id"])
     compared = 0
     for r in records:
@@ -27,7 +27,7 @@ def check_regression(records, path):
             tolerance = 1e-5 if r["model"] == "M2" else 1e-12
             if (abs(old.fid_plus - r["fid_plus"]) > tolerance
                     or abs(old.fid_minus - r["fid_minus_fixed"]) > tolerance):
-                raise AssertionError(f"Fidélité différente de l'itération 4 : {r['tx_id']}.")
+                raise AssertionError(f"Fidelity differs from iteration 4 for {r['tx_id']}.")
             compared += 1
     return compared
 
@@ -36,7 +36,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/iter5.yaml")
     parser.add_argument("--limit", type=int, default=None,
-                        help="Essai rapide : seulement les N premières cibles de chaque modèle")
+                        help="Quick check: use only the first N targets per model")
     args = parser.parse_args()
     config = load_config(args.config)
     cfg, run = config["explanation"], config["run"]
@@ -50,7 +50,7 @@ def main():
         cohort = {name: members[:args.limit] for name, members in cohort.items()}
         out = out / "essai"
         out.mkdir(parents=True, exist_ok=True)
-    print(f"PGExplainer prêt ; délais des absences : {setting.delays} s", flush=True)
+    print(f"PGExplainer ready. Absence delays: {setting.delays} s", flush=True)
     records, report = explain_cohort(setting, cohort, cfg["budgets"],
                                      redundancy=cfg.get("redundancy"))
     compared = check_regression(records, config["regression"]) if config.get("regression") \
@@ -76,8 +76,8 @@ def main():
                    "model_unchanged": True, "iteration4_fidelity_reproduced": compared,
                    "correctness_cypher_matches_python": checked},
     })
-    print(f"{len(records)} explications ; itération 4 reproduite sur {compared} ; justesse "
-          f"vérifiée sur {checked} ; sorties dans {out}", flush=True)
+    print(f"{len(records)} explanations. Matched iteration 4 on {compared} and"
+          f"verified correctness for {checked}. Output: {out}", flush=True)
 
 
 if __name__ == "__main__":

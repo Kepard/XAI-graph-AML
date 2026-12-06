@@ -1,6 +1,6 @@
-# Fenêtre choisie par l'étude des fenêtres (outputs/window_study) : week-end du 3 au
-# 5 septembre, découpage 60 / 20 / 20. Seules les données changent par rapport au
-# prototype ; modèle, entraînement et explicateur sont inchangés.
+# Window selected in outputs/window_study, September 3–5 weekend.
+# The chronological split is 60 / 20 / 20. Only the data changes.
+# Reuse the prototype model, training procedure, and explainer.
 seed: 42
 data:
   source: data/raw/HI-Small_Trans.csv

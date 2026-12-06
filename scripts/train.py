@@ -1,4 +1,4 @@
-"""Étape 2 : entraîner le Multi-GIN IBM et une référence tabulaire."""
+"""Train IBM Multi-GIN and a tabular baseline."""
 
 import argparse
 import copy
@@ -18,7 +18,7 @@ from xai_aml.model import MultiGIN
 
 
 def admissible(index, indices):
-    """Cibles dont le contexte exact tient sous le plafond ; les autres sont comptées."""
+    """Return targets whose exact context fits the cutoff and count the exclusions."""
     accepted, excluded = [], []
     for i in indices:
         (accepted if index.edge_ids(int(i))[0] is not None else excluded).append(int(i))
@@ -26,10 +26,10 @@ def admissible(index, indices):
 
 
 def predict(model, index, indices, batch_size, device, target_only=False):
-    """Contextes reconstruits par lots : seuls les indices restent en mémoire.
+    """Rebuild contexts in batches while keeping only indices in memory.
 
-    `target_only` masque tous les messages du contexte sauf ceux de la cible : même
-    modèle, même lot, pour mesurer ce que le contexte apporte à la prédiction.
+    The target_only option masks neighboring messages while using the same
+    model and batches to measure the contribution of context.
     """
     model.eval()
     probabilities = []
@@ -51,7 +51,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/prototype.yaml")
     parser.add_argument("--seed", type=int, default=None,
-                        help="Graine ; les sorties vont alors dans <output>/m2/seed<N>")
+                        help="Model seed. Writes to <output>/m2/seed<N>.")
     args = parser.parse_args()
     config = load_config(args.config)
     out = ROOT / config["output"]
@@ -67,7 +67,7 @@ def main():
     temporal = check_temporal(manifest, config)
     graphs = {split: torch.load(folder / f"{split}.pt", weights_only=False)
               for split in ("train", "validation", "test")}
-    # Sous-échantillonner les négatifs UNIQUEMENT pour l'entraînement.
+    # Subsample negatives only for training.
     graph = graphs["train"]
     rng = np.random.default_rng(config["seed"])
     selection = {"train": training_selection(graph.y.numpy(), cfg["max_train_negatives"], rng),
@@ -84,11 +84,11 @@ def main():
             "excluded_positive": int(graphs[split].y[excluded].sum()),
         }
         print(f"Contextes {split}: {coverage[split]}", flush=True)
-    # Seuls les contextes d'apprentissage restent en mémoire.
+    # Keep only training contexts in memory.
     train_examples = [indexes["train"].context(i) for i in indices["train"]]
     labels = {s: graphs[s].y[indices[s]].numpy() for s in graphs}
     if any(len(np.unique(y)) < 2 for y in labels.values()):
-        raise ValueError("Une partition admissible a perdu une classe ; élargir le contexte/fenêtre.")
+        raise ValueError("An eligible split lost one class. Increase the context size cap or study window.")
     model = MultiGIN(graph.edge_attr.shape[1], config["model"]).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=cfg["learning_rate"])
     weights = torch.tensor([1., (labels["train"] == 0).sum() / labels["train"].sum()],
@@ -121,7 +121,7 @@ def main():
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
     model.load_state_dict(best_state)
     model.eval()
-    # La référence n'utilise ni ports ni voisinage : attributs propres de la transaction.
+    # The tabular baseline uses transaction attributes only.
     feature_columns = [i for i in range(graph.edge_attr.shape[1]) if i not in (2, 3)]
     baseline = LogisticRegression(class_weight="balanced", max_iter=1000, random_state=config["seed"])
     baseline.fit(graph.edge_attr[indices["train"]][:, feature_columns].numpy(), labels["train"])
@@ -130,9 +130,9 @@ def main():
               "metrics": {}, "config": config, "temporal": temporal,
               "versions": {"python": platform.python_version(), "torch": torch.__version__,
                            "pyg": torch_geometric.__version__},
-              "limitations": ["petite fenêtre synthétique; peu de positifs",
-                              "négatifs sous-échantillonnés en train; scores non calibrés",
-                              "contextes supérieurs au plafond exclus et comptabilisés"]}
+              "limitations": ["Small synthetic data window with few positives",
+                              "Training negatives are subsampled and scores are uncalibrated",
+                              "Contexts above the size cutoff are counted and excluded"]}
     for split in ("validation", "test"):
         probabilities = predict(model, indexes[split], indices[split], cfg["batch_size"], device)
         target_only = predict(model, indexes[split], indices[split], cfg["batch_size"], device,
@@ -155,14 +155,14 @@ def main():
                   "fingerprint": state_fingerprint(model)}
     torch.save(checkpoint, out / "model.pt")
     write_json(out / "training.json", report)
-    # Vérification de la sauvegarde sur une vraie prédiction, pas seulement sur les poids.
+    # Verify the checkpoint by comparing a prediction after reloading.
     restored = copy.deepcopy(model)
     restored.load_state_dict(torch.load(out / "model.pt", weights_only=False)["state_dict"])
     a = predict(model, indexes["test"], indices["test"][:8], 8, device)
     b = predict(restored, indexes["test"], indices["test"][:8], 8, device)
     np.testing.assert_allclose(a, b, rtol=0, atol=1e-7)
     print(json.dumps(report["metrics"], indent=2), flush=True)
-    print("Modèle sauvegardé et rechargement vérifié.")
+    print("Model saved and reload verified.")
 
 
 if __name__ == "__main__":

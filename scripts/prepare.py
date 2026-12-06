@@ -1,4 +1,4 @@
-"""Étape 1 : CSV IBM → Neo4j → export PyG vérifié."""
+"""Import the IBM CSV into Neo4j and verify the PyG export."""
 
 import argparse
 import json
@@ -14,7 +14,7 @@ from xai_aml.patterns import match_patterns, pattern_records, pattern_summary, r
 
 
 def prepare_patterns(config, frame, manifest):
-    """Rattacher la vérité terrain à la fenêtre ; elle reste séparée des attributs."""
+    """Attach pattern ground truth to the window while keeping it separate from features."""
     path = ROOT / config["data"]["patterns"]
     sha256 = file_sha256(path)
     lines, attempts = read_patterns(path)
@@ -38,7 +38,7 @@ def main():
     for split in ("train", "validation", "test"):
         stats = manifest["splits"].get(split, {})
         if not 0 < stats.get("positive", 0) < stats.get("transactions", 0):
-            raise ValueError(f"La partition {split} doit contenir les deux classes.")
+            raise ValueError(f"The {split} split must contain both classes.")
     patterns = None
     if config["data"].get("patterns"):
         patterns = prepare_patterns(config, frame, manifest)
@@ -48,7 +48,7 @@ def main():
         store.import_transactions(frame, manifest)
         restored = store.fetch_transactions(manifest["dataset_id"])
         pd.testing.assert_frame_equal(frame, restored, check_dtype=False, check_exact=True)
-        # Le second import vérifie l'idempotence réelle sur l'ensemble du sous-ensemble.
+        # Repeat the full window import to check idempotence.
         store.import_transactions(frame, manifest)
         pd.testing.assert_frame_equal(
             restored, store.fetch_transactions(manifest["dataset_id"]), check_dtype=False,
@@ -59,13 +59,13 @@ def main():
             store.import_patterns(patterns[1])
             stored = store.fetch_patterns(manifest["dataset_id"])
             if len(stored) != len(patterns[1]):
-                raise AssertionError("Le nombre de motifs dans Neo4j diffère de l'import.")
+                raise AssertionError("The Neo4j pattern count differs from the import.")
     seconds = time.perf_counter() - started
-    print(f"Aller-retour Neo4j et réimport vérifiés ({seconds:.0f} s).", flush=True)
+    print(f"Verified the Neo4j round trip and reimport ({seconds:.0f} s).", flush=True)
     folder = ROOT / config["data"]["processed"]
     folder.mkdir(parents=True, exist_ok=True)
     if patterns is not None:
-        # Fichier séparé : la vérité terrain n'entre jamais dans les graphes d'apprentissage.
+        # Keep ground truth in a separate file outside the training graphs.
         patterns[0].to_parquet(folder / "patterns.parquet", index=False)
         write_json(folder / "patterns.json", patterns[2])
     graphs, encoder = build_graphs(restored, temporal_rule(config))
@@ -74,8 +74,8 @@ def main():
         torch.save(graph, folder / f"{split}.pt")
     write_json(folder / "manifest.json", manifest)
     write_json(folder / "encoder.json", encoder)
-    print(f"Exports PyG prêts : {len(restored):,} transactions, "
-          f"{graphs['test'].num_nodes:,} comptes, {graphs['test'].edge_attr.shape[1]} attributs.")
+    print(f"PyG exports ready: {len(restored):,} transactions, "
+          f"{graphs['test'].num_nodes:,} accounts, {graphs['test'].edge_attr.shape[1]} features.")
 
 
 if __name__ == "__main__":

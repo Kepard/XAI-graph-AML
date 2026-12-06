@@ -1,8 +1,8 @@
-"""Calculer les descripteurs Cypher de toutes les transactions de la fenêtre.
+"""Compute Cypher descriptors for every transaction in the window.
 
-Ils servent de features à M1 et de base aux règles M0. Le coût est mesuré par famille de
-requêtes, puis les degrés et la récence sont recalculés en pandas sur toutes les
-transactions : le moindre écart arrête le script.
+The descriptors supply M1 features and M0 rule inputs. Time query
+families separately and check all degree and recency values against
+an independent pandas calculation.
 """
 
 import argparse
@@ -41,7 +41,7 @@ def main():
             seconds = {k: seconds.get(k, 0.0) + v for k, v in spent.items()}
             print(f"{min(start + CHUNK, len(frame)):,} / {len(frame):,} transactions, "
                   f"{time.perf_counter() - started:.0f} s", flush=True)
-        # Le compte le plus actif : sa dernière transaction a le plus long historique.
+        # Use the most active account's last transaction for the largest history.
         busiest = frame.source.value_counts().index[0]
         probe = frame[frame.source == busiest].tx_id.iloc[-1]
         profile = {"tx_id": probe, "account_sent": int((frame.source == busiest).sum()),
@@ -52,7 +52,7 @@ def main():
     mismatched = (data[DEGREES + RECENCY].to_numpy()
                   != reference[DEGREES + RECENCY].to_numpy()).any(axis=1)
     if mismatched.any():
-        raise AssertionError(f"{mismatched.sum()} transactions : Cypher ≠ pandas.")
+        raise AssertionError(f"Cypher and pandas differ for {mismatched.sum()} transactions.")
     report = {
         "dataset_id": manifest["dataset_id"], "transactions": len(data), "config": cfg,
         "seconds": seconds, "total_seconds": sum(seconds.values()),

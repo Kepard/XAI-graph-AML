@@ -1,17 +1,13 @@
-"""Unités nommées et propriétés d'absence : les briques de l'explication guidée.
+"""Define named transaction groups and absences for guided explanations.
 
-Autour d'une cible u→v, et parmi les transactions d'une minute strictement antérieure :
+Use minutes strictly earlier than u→v to find outgoing fan-out from u
+to accounts other than v, incoming transfers to u, fan-in to v from
+accounts other than u, outgoing transfers from v, and prior u→v transfers.
+Use E2's order for cycles v⇝u and upstream chains w→y→u.
 
-- **unités de voisinage** : éventail sortant de u (vers d'autres comptes que v),
-  virements reçus par u, éventail entrant vers v (depuis d'autres comptes que u),
-  virements émis par v, virements parallèles u→v ;
-- **chemins** : les cycles v⇝u et les chaînes amont w→y→u, dans l'ordre de E2 ;
-- **propriétés d'absence** : relation nouvelle (aucun u→v antérieur), émetteur sans
-  passé, destinataire sans passé.
-
-Une absence ne peut pas être « retirée » : on la contredit en ajoutant une transaction
-antérieure fictive (`Contradiction`). La requête `UNITS` extrait tout dans Neo4j ;
-`reference_units` refait le même calcul en Python sur un ensemble de transactions.
+Absences include a new relationship and a sender or recipient with
+no history. Contradict them with a synthetic past transaction. UNITS
+extracts evidence in Cypher and reference_units verifies it in Python.
 """
 
 import numpy as np
@@ -76,12 +72,12 @@ def cypher_units(store, dataset_id, tx_ids, cycles=5, chains=5, batch_size=100):
             out[tx_id] = _finish(row)
     missing = set(tx_ids) - set(out)
     if missing:
-        raise ValueError(f"Transactions absentes de Neo4j : {sorted(missing)[:3]}.")
+        raise ValueError(f"Transactions missing from Neo4j: {sorted(missing)[:3]}.")
     return out
 
 
 def reference_units(source, target, timestamp, tx_ids, position, cycles=5, chains=5):
-    """Les mêmes unités en Python, sur un ensemble de transactions contenant la cible."""
+    """Recalculate the same units in Python on transactions that include the target."""
     source, target, timestamp = map(np.asarray, (source, target, timestamp))
     u, v, limit = source[position], target[position], timestamp[position]
     before = np.flatnonzero(timestamp < limit)
@@ -109,12 +105,11 @@ def reference_units(source, target, timestamp, tx_ids, position, cycles=5, chain
 
 
 class Contradiction:
-    """Transactions fictives qui contredisent des propriétés d'absence de la cible.
+    """Construct synthetic earlier transactions for absent evidence.
 
-    La transaction est datée de t − Δ (Δ en secondes) ; ses attributs sont ceux d'un
-    donneur, date réencodée. Pour un compte sans passé, le sens alterne d'un donneur au
-    suivant (envoi vers un compte nouveau, puis réception depuis un compte nouveau) :
-    la moyenne sur les donneurs couvre les deux sens.
+    Use timestamp t − Δ with Δ in seconds. Use donor attributes and
+    re-encode the timestamp. For an account with no history, alternate
+    between sending to and receiving from a new account across donors.
     """
 
     def __init__(self, context, timestamp, delays, time_column, time_mean, time_std):

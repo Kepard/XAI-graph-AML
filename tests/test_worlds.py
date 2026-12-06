@@ -58,7 +58,7 @@ def test_added_transaction_enters_the_descriptors(m1_setup):
     after = dict(zip(DESCRIPTORS, scorer.descriptors(context, None, added)))
     assert after["parallel"] == before["parallel"] + 1
     assert after["src_out"] == before["src_out"] + 1 and after["src_since_last"] == 1
-    # Un compte nouveau : une contrepartie de plus, aucun cycle créé.
+    # The new account adds one counterparty and creates no cycle.
     fresh = dict(zip(DESCRIPTORS, scorer.descriptors(context, None,
                                                      (Added(u, -1, limit - 60, ()),))))
     assert fresh["src_counterparties"] == before["src_counterparties"] + 1
@@ -80,7 +80,7 @@ def test_added_edge_equals_a_context_built_by_hand(config, context):
 
 
 class ToyWorldScorer:
-    """p = 0,2 + 0,3·[t1 gardée] + 0,1·[colonne 0 d'origine] − 0,15·[transaction ajoutée]."""
+    """p = 0.2 + 0.3·[t1 kept] + 0.1·[original column 0] − 0.15·[transaction added]."""
 
     def score_worlds(self, context, worlds):
         original = context.edge_attr[int(context.target_pos)].numpy()
@@ -106,17 +106,17 @@ def test_composite_fidelity_undoes_and_keeps_every_kind_of_element(context):
         scorer, context, [Elements((1,)), Elements((1,), ("heure",), ("relation nouvelle",)),
                           Elements()], groups, donors, contradict)
     assert structural["p_original"] == pytest.approx(0.6)
-    assert structural["fid_plus"] == pytest.approx(0.3)          # retirer t1
-    assert structural["fid_minus_fixed"] == pytest.approx(0.0)   # t1 et attributs d'origine
-    assert structural["fid_minus"] == pytest.approx(0.1)         # heure non citée, remplacée
+    assert structural["fid_plus"] == pytest.approx(0.3)          # remove t1
+    assert structural["fid_minus_fixed"] == pytest.approx(0.0)   # t1 and original features
+    assert structural["fid_minus"] == pytest.approx(0.1)         # replace uncited time
     assert structural["gain"] == pytest.approx(10 * (0.3 - 0.1))
-    assert mixed["fid_plus"] == pytest.approx(0.3 + 0.1 + 0.15)  # tout défaire à la fois
+    assert mixed["fid_plus"] == pytest.approx(0.3 + 0.1 + 0.15)  # undo all items at once
     assert mixed["fid_minus"] == pytest.approx(0.0)
     assert empty["fid_plus"] == 0 and empty["fid_minus"] == pytest.approx(0.4)
     out = composite_fidelity(scorer, context, Elements((1,), ("heure",)), groups, donors,
                              contradict, ["relation nouvelle"], repeats=8,
                              rng=np.random.default_rng(0))
     assert out["fid_plus"] == pytest.approx(0.4)
-    # Témoin : une transaction et un groupe au hasard parmi 4 transactions et 2 groupes.
+    # The random control samples one of four transactions and one of two groups.
     assert 0.0 <= out["random_fid_plus"] <= 0.4
     assert Elements((1,), ("heure",)).union(Elements((1, 2))).size == 3

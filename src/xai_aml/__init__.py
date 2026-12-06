@@ -1,1 +1,1 @@
-"""Chaîne expérimentale minimale : données → Neo4j → Multi-GIN → PGExplainer."""
+"""Experimental pipeline from IBM data to Neo4j, Multi-GIN, and PGExplainer."""

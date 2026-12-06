@@ -1,4 +1,4 @@
-"""Mesures distinctes : classer les transactions et expliquer le modèle."""
+"""Metrics for ranking transactions and evaluating explanations."""
 
 import numpy as np
 import networkx as nx
@@ -6,14 +6,14 @@ import torch
 from sklearn.metrics import (average_precision_score, f1_score, precision_recall_curve,
                              precision_score, recall_score)
 
-# Motifs « locaux » : une étoile autour d'un compte ; les autres s'étendent sur plusieurs sauts.
+# Local patterns form a star around one account. Other patterns span multiple hops.
 LOCAL_PATTERNS = ("FAN-IN", "FAN-OUT")
 
 
 def prediction_metrics(labels, probabilities):
     labels, probabilities = np.asarray(labels), np.asarray(probabilities)
     if len(labels) == 0:
-        raise ValueError("Aucun exemple à évaluer.")
+        raise ValueError("No examples to evaluate.")
     predicted = probabilities >= 0.5
     return {
         "n": len(labels), "positive": int(labels.sum()),
@@ -27,12 +27,12 @@ def prediction_metrics(labels, probabilities):
 
 
 def choose_threshold(labels, scores):
-    """Seuil qui maximise le F1 de la classe illicite ; à choisir sur la validation."""
+    """Choose the decision threshold that maximizes illicit-class F1 on validation."""
     precision, recall, thresholds = precision_recall_curve(labels, scores)
     with np.errstate(divide="ignore", invalid="ignore"):
         f1 = np.where(precision + recall > 0, 2 * precision * recall / (precision + recall), 0)
-    # Le dernier point de la courbe (rappel nul) n'a pas de seuil associé. À F1 égal, le
-    # seuil le plus haut est retenu : il produit le moins d'alertes.
+    # The final curve point has zero recall and no threshold.
+    # Break F1 ties with the higher threshold to produce fewer alerts.
     f1 = f1[:-1]
     return float(thresholds[len(f1) - 1 - int(np.argmax(f1[::-1]))])
 
@@ -48,17 +48,17 @@ def classification_at(labels, scores, threshold):
 
 
 def recall_at_precision(labels, scores, level):
-    """Rappel maximal parmi les seuils dont la précision atteint `level` (0 sinon)."""
+    """Return the best recall at precision of at least level, or zero if none qualify."""
     precision, recall, _ = precision_recall_curve(labels, scores)
     reachable = recall[precision >= level]
     return float(reachable.max()) if len(reachable) else 0.0
 
 
 def pattern_breakdown(labels, scores, threshold, pattern_types):
-    """Rappel au seuil et AP par type de motif et par groupe de motifs.
+    """Report threshold recall and AP by pattern type and group.
 
-    `pattern_types` donne le type de chaque positif (`None` hors motif) ; il est ignoré
-    pour les négatifs. L'AP d'un groupe oppose ses positifs à tous les négatifs.
+    Each positive has a pattern type or None if outside all patterns. For a
+    group's AP, compare its positives against every negative.
     """
     labels, scores = np.asarray(labels), np.asarray(scores)
     types = np.array([t if t is not None else "hors motif" for t in pattern_types], dtype=object)
@@ -82,7 +82,7 @@ def pattern_breakdown(labels, scores, threshold, pattern_types):
 
 
 def explanation_metrics(p_original, p_keep, p_remove, p_empty, original_class):
-    # Tous les écarts portent sur la classe prédite à l'origine, même si elle est licite.
+    # Measure all differences on the original predicted class, including legitimate cases.
     def class_score(p):
         return p if original_class == 1 else 1 - p
     original, keep, remove = map(class_score, (p_original, p_keep, p_remove))
@@ -96,11 +96,11 @@ def explanation_metrics(p_original, p_keep, p_remove, p_empty, original_class):
 
 
 def evaluate_context(model, context, selected, random_repeats=10, seed=42):
-    """Évaluer des masques de messages ; les attributs et ports restent fixes."""
+    """Evaluate message masks with fixed target attributes and ports."""
     target = int(context.target_pos)
     selected = list(selected)
     if target in selected or len(set(selected)) != len(selected):
-        raise ValueError("Le contexte sélectionné doit exclure la cible et les doublons.")
+        raise ValueError("The selected context must exclude the target and duplicates.")
     device = context.edge_attr.device
 
     def probability(mask=None):
@@ -118,7 +118,7 @@ def evaluate_context(model, context, selected, random_repeats=10, seed=42):
     original = probability()
     all_one = probability(torch.ones(context.num_edges, device=device))
     if abs(original - all_one) > 1e-6:
-        raise AssertionError("Le masque identité modifie la prédiction.")
+        raise AssertionError("The identity mask changed the prediction.")
     keep, remove = masks(selected)
     empty, _ = masks([])
     result = explanation_metrics(original, probability(keep), probability(remove),

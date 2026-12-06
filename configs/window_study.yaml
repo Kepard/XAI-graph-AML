@@ -1,16 +1,16 @@
-# Étude des fenêtres candidates : mesures seulement, aucun entraînement ni import Neo4j.
+# Compare candidate windows without training models or importing into Neo4j.
 seed: 42
 source: data/raw/HI-Small_Trans.csv
 patterns: data/raw/HI-Small_Patterns.txt
-# Découpage chronologique par défaut (fraction de la durée de la fenêtre).
+# Default chronological split as fractions of the duration.
 split_fractions: [0.6, 0.2, 0.2]
 hops: 2
-# Plafonds de taille de contexte comparés (le prototype utilise 1 000 arêtes).
+# Context cutoffs to compare. The prototype uses 1,000 edges.
 context_caps: [1000, 3000, 10000]
-# Couverture estimée sur tous les positifs et un échantillon de négatifs par partition.
+# Estimate coverage on every positive and sampled negatives in each split.
 negatives_per_split: 300
 windows:
-  # Référence : bornes exactes du prototype (2 h / 30 min / 30 min).
+  # Use the exact prototype boundaries (2 h / 30 min / 30 min).
   - name: proto_3h
     start: "2022-09-01 01:00:00"
     train_end: "2022-09-01 03:00:00"
@@ -25,11 +25,11 @@ windows:
   - name: sep01_48h
     start: "2022-09-01 01:00:00"
     end: "2022-09-03 01:00:00"
-  # Week-end : moins de trafic légitime, prévalence plus élevée.
+  # Weekend window with less legitimate traffic and higher fraud prevalence.
   - name: sep03_48h
     start: "2022-09-03 00:00:00"
     end: "2022-09-05 00:00:00"
-  # Jours ouvrés suivants.
+  # Following weekdays.
   - name: sep05_48h
     start: "2022-09-05 00:00:00"
     end: "2022-09-07 00:00:00"

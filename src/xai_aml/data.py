@@ -1,14 +1,10 @@
-"""Les labels et identifiants restent séparés des attributs fournis au GNN.
+"""Prepare IBM transactions and construct strictly temporal graph contexts.
 
-Protocole temporel (`data.temporal`) :
-
-- `retrospective` (prototype) : le contexte et les ports utilisent tout le graphe visible
-  de la partition, transactions postérieures comprises ;
-- `strict` : seules les transactions d'une minute strictement antérieure à la cible sont
-  connues. L'horodatage IBM est à la minute et l'ordre du CSV n'est pas chronologique :
-  les virements de la même minute ne peuvent pas être ordonnés, ils sont donc ignorés.
-
-`inclusive` (minute ≤ cible) n'existe que pour mesurer la sensibilité des contextes.
+Labels and IDs are separate from GNN inputs. The retrospective protocol
+uses the graph visible in the split, including later transactions. Strict
+uses only earlier minutes because IBM timestamps have minute resolution
+and CSV order cannot resolve ties. Inclusive permits the target minute
+for the context sensitivity study.
 """
 
 import hashlib
@@ -43,18 +39,18 @@ PROTOCOLS = {
 def window_boundaries(cfg):
     boundaries = [pd.Timestamp(cfg[k]) for k in ("start", "train_end", "validation_end", "end")]
     if not all(a < b for a, b in zip(boundaries, boundaries[1:])):
-        raise ValueError("Les bornes temporelles doivent être strictement croissantes.")
+        raise ValueError("Time boundaries must be strictly increasing.")
     return boundaries
 
 
 def parse_timestamps(values):
-    """Horodatage IBM (minute) → secondes Unix, identique pour le CSV et les motifs."""
+    """Convert minute-level IBM timestamps to Unix seconds for CSV rows and patterns."""
     times = pd.to_datetime(values, format="%Y/%m/%d %H:%M", errors="raise")
     return times, times.astype("int64") // 1_000_000_000
 
 
 def canonical_frame(raw):
-    """Colonnes IBM brutes (chaînes) → colonnes canoniques typées, sans identifiants."""
+    """Convert raw IBM columns to canonical typed columns without generating identifiers."""
     return pd.DataFrame({
         "from_bank": raw["From Bank"], "from_account": raw["Account"],
         "to_bank": raw["To Bank"], "to_account": raw["Account.1"],
@@ -68,18 +64,18 @@ def canonical_frame(raw):
 
 
 def read_window(path, start, end, digest):
-    """Lire toute la source : le CSV IBM n'est pas strictement trié par date."""
+    """Read the entire CSV because transaction timestamps are not strictly ordered."""
     parts, offset = [], 0
     for chunk in pd.read_csv(path, dtype=str, chunksize=250_000):
         if list(chunk.columns) != COLUMNS:
-            raise ValueError("Schéma CSV IBM inattendu.")
+            raise ValueError("Unexpected IBM CSV schema.")
         times, _ = parse_timestamps(chunk["Timestamp"])
         chunk["source_row"] = np.arange(offset, offset + len(chunk))
         offset += len(chunk)
         parts.append(chunk.loc[(times >= start) & (times < end)])
     raw = pd.concat(parts, ignore_index=True)
     if raw.empty:
-        raise ValueError("La fenêtre sélectionnée est vide.")
+        raise ValueError("The selected window contains no transactions.")
     df = canonical_frame(raw)
     df.insert(0, "source_row", raw.source_row.astype("int64"))
     df["tx_id"] = digest[:16] + ":" + df.source_row.astype(str)
@@ -103,15 +99,15 @@ def assign_splits(df, boundaries):
 def temporal_rule(config):
     rule = config["data"].get("temporal", "retrospective")
     if rule not in TEMPORAL_RULES:
-        raise ValueError(f"Protocole temporel inconnu : {rule}.")
+        raise ValueError(f"Unknown temporal protocol: {rule}.")
     return rule
 
 
 def check_temporal(manifest, config):
-    """Les données préparées et la configuration doivent suivre le même protocole."""
+    """Require the prepared data and configuration to use the same temporal protocol."""
     expected, found = temporal_rule(config), manifest.get("temporal", "retrospective")
     if found != expected:
-        raise ValueError(f"Données préparées en mode {found}, configuration en mode {expected}.")
+        raise ValueError(f"Prepared data uses {found} mode, while the configuration requests {expected}.")
     return expected
 
 
@@ -124,13 +120,13 @@ def read_subset(config):
     df, offset = read_window(path, boundaries[0], boundaries[-1], digest)
     df = assign_splits(df, boundaries)
     validate_frame(df)
-    # L'identité ne dépend que de la source et de la fenêtre : ajouter les motifs
-    # (vérité terrain, stockée à part) ne change pas le dataset_id.
+    # The source and window determine the dataset ID.
+    # Pattern ground truth is stored separately.
     window = {k: cfg[k] for k in ("source", "start", "train_end", "validation_end", "end",
                                   "processed")}
     identity = {"source_sha256": digest, "window": window, "schema_version": 1}
     if rule != "retrospective":
-        # Ajout conditionnel : les identifiants des datasets rétrospectifs ne changent pas.
+        # Include the temporal mode only for non-retrospective dataset IDs.
         identity["temporal"] = rule
     dataset_id = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:16]
     manifest = {**identity, "dataset_id": dataset_id, "source_rows": offset,
@@ -141,7 +137,7 @@ def read_subset(config):
 
 def validate_frame(df):
     if df.empty or df.tx_id.duplicated().any() or df.isna().any().any():
-        raise ValueError("Données vides, identifiants dupliqués ou valeurs manquantes.")
+        raise ValueError("Data is empty, has duplicate IDs, or contains missing values.")
     if not set(df.label.unique()) <= {0, 1}:
         raise ValueError("Labels non binaires.")
     amounts = df[["amount_received", "amount_paid"]].to_numpy(float)
@@ -150,10 +146,10 @@ def validate_frame(df):
 
 
 def training_selection(labels, max_negatives, rng):
-    """Tous les positifs de train et des négatifs tirés : échantillon commun aux modèles.
+    """Select all training positives and sample training negatives for every model.
 
-    Le sous-échantillonnage ne concerne que l'apprentissage ; `rng` est celui de l'appelant,
-    pour que la suite de ses tirages reste inchangée.
+    Only the training split is sampled. Use the caller's RNG to preserve its
+    sequence of subsequent draws.
     """
     labels = np.asarray(labels)
     positive, negative = np.flatnonzero(labels == 1), np.flatnonzero(labels == 0)
@@ -175,13 +171,13 @@ def raw_numeric(df, ports):
 
 
 def strict_ports(df):
-    """Ports IBM sans dépendance à la même minute ni au futur.
+    """Compute IBM-style ports using only earlier minutes.
 
-    Port entrant de u→v : nombre de voisins entrants distincts de v apparus strictement
-    avant la première minute de u→v (port sortant : symétrique, autour de u). Les voisins
-    apparus dans la même minute partagent le même port. Sans égalité de minute, le
-    résultat est celui de `GraphData.add_ports()`, dont le tri instable ordonne les
-    égalités arbitrairement et en fonction des transactions ajoutées ensuite.
+    The incoming port for u→v counts distinct senders first seen by v before
+    the first minute of u→v. The outgoing port mirrors that rule for u. Neighbors first
+    seen in the same minute share a port. Without ties, this agrees with
+    GraphData.add_ports(). Its unstable sort can reorder ties when more
+    transactions are appended.
     """
     ports = []
     for node, neighbour in (("target", "source"), ("source", "target")):
@@ -194,7 +190,7 @@ def strict_ports(df):
 
 
 def graph_structure(df, temporal="retrospective"):
-    """Réutiliser les ports IBM, calculés uniquement sur le contexte autorisé."""
+    """Build the graph with IBM-style ports computed from the allowed context."""
     accounts = sorted(set(df.source) | set(df.target))
     index = {account: i for i, account in enumerate(accounts)}
     edges = torch.tensor([df.source.map(index).tolist(), df.target.map(index).tolist()])
@@ -208,7 +204,7 @@ def graph_structure(df, temporal="retrospective"):
 
 
 def fit_encoder(df, ports):
-    """Les catégories et statistiques sont apprises sur train uniquement."""
+    """Fit categories and normalization statistics on the training data."""
     numeric = raw_numeric(df, ports)
     std = numeric.std(axis=0)
     std[std < 1e-8] = 1.0
@@ -232,7 +228,7 @@ def encode_features(df, ports, encoder):
 
 def build_graphs(df, temporal="retrospective"):
     if temporal not in TEMPORAL_RULES:
-        raise ValueError(f"Protocole temporel inconnu : {temporal}.")
+        raise ValueError(f"Unknown temporal protocol: {temporal}.")
     graphs, encoder = {}, None
     names = []
     for name, visible in (("train", ["train"]), ("validation", ["train", "validation"]),
@@ -254,10 +250,10 @@ def build_graphs(df, temporal="retrospective"):
 
 
 def build_test_graph(df, encoder, temporal="strict"):
-    """Graphe de test (toutes les transactions) avec un encodeur figé, jamais réajusté.
+    """Build the full test graph using a previously fitted encoder.
 
-    Sert au régime « modèle figé » : un graphe perturbé est encodé exactement comme le
-    graphe d'origine, ports recalculés selon la même règle temporelle.
+    Perturbed and original graphs use identical encoding. Recompute ports
+    under the selected temporal rule.
     """
     part = df.reset_index(drop=True)
     edge_index, accounts, ports = graph_structure(part, temporal)
@@ -275,10 +271,11 @@ def build_test_graph(df, encoder, temporal="strict"):
 
 @dataclass
 class ContextIndex:
-    """Voisinage exact à L sauts ; les gros cas sont signalés, jamais tronqués.
+    """Find exact neighborhoods up to the configured hop count.
 
-    Hors mode rétrospectif, le voisinage est pris dans le graphe des transactions
-    antérieures à la cible (minute < cible en `strict`, ≤ en `inclusive`), cible ajoutée.
+    Outside retrospective mode, the neighborhood uses earlier transactions
+    plus the target itself. Strict excludes the target minute and inclusive
+    allows it. Contexts over the size cutoff are excluded in full.
     """
     graph: Data
     hops: int
@@ -287,12 +284,12 @@ class ContextIndex:
 
     def __post_init__(self):
         if self.temporal not in CONTEXT_RULES:
-            raise ValueError(f"Règle de contexte inconnue : {self.temporal}.")
+            raise ValueError(f"Unknown context rule: {self.temporal}.")
         self.pairs = self.graph.edge_index.T.numpy()
         order = np.arange(len(self.pairs))
         if self.temporal != "retrospective":
             self.times = self.graph.timestamps.numpy()
-            # Listes d'incidence triées par (minute, indice) : coupure par recherche binaire.
+            # Sort incidence lists by (minute, index) for a binary-search cutoff.
             order = np.lexsort((order, self.times))
         incident = [[] for _ in range(self.graph.num_nodes)]
         for i in order.tolist():
@@ -312,14 +309,14 @@ class ContextIndex:
         return edges[:np.searchsorted(self.incident_times[node], limit, side=side)]
 
     def edge_ids(self, target_index):
-        """Arêtes du contexte exact, ou None au-delà du plafond (sans tronquer)."""
+        """Return the exact context edges, or None if the context exceeds the cutoff."""
         limit = self.times[target_index] if self.temporal != "retrospective" else None
         vertices = set(self.pairs[target_index].tolist())
         frontier = set(vertices)
         for _ in range(self.hops):
             candidates = {i for u in frontier for i in self._visible(u, limit)}
             candidates.add(target_index)
-            # Chaque arête candidate appartient au contexte final : arrêt anticipé exact.
+            # Every candidate edge belongs to the final context, so early cutoff is exact.
             if len(candidates) > self.max_edges:
                 return None, vertices
             discovered = {int(v) for i in candidates for v in self.pairs[i]}
@@ -342,7 +339,7 @@ class ContextIndex:
                                     for u, v in self.pairs[edges]], dtype=torch.long).T
         x = torch.cat([self.graph.x[nodes], torch.zeros(len(nodes), 1)], dim=1)
         for node in self.pairs[target_index]:
-            x[mapping[int(node)], 1] = 1.0  # Ego IDs : les deux extrémités de la cible.
+            x[mapping[int(node)], 1] = 1.0  # Mark both target endpoints with ego IDs.
         return Data(
             x=x, edge_index=local_edges, edge_attr=self.graph.edge_attr[edges],
             y=self.graph.y[edges], target_pos=torch.tensor([edges.index(target_index)]),
@@ -352,7 +349,7 @@ class ContextIndex:
 
 
 def collate_contexts(contexts):
-    """Graphe disjoint : chaque prédiction possède ses propres repères ego."""
+    """Batch contexts as disjoint graphs so each prediction has its own ego markers."""
     from torch_geometric.data import Batch
 
     offsets = np.cumsum([0] + [c.num_edges for c in contexts[:-1]])
@@ -361,12 +358,12 @@ def collate_contexts(contexts):
 
 
 def drop_edges(context, positions):
-    """Contexte sans les transactions `positions` (la cible reste) ; nœuds inchangés."""
+    """Remove context edges at the given positions while preserving the target and nodes."""
     keep = torch.ones(context.num_edges, dtype=torch.bool)
     keep[torch.as_tensor(list(positions), dtype=torch.long)] = False
     target = int(context.target_pos)
     if not keep[target]:
-        raise ValueError("La transaction cible ne peut pas être retirée.")
+        raise ValueError("The target transaction must be kept.")
     return Data(
         x=context.x, edge_index=context.edge_index[:, keep], edge_attr=context.edge_attr[keep],
         y=context.y[keep], target_pos=torch.tensor([int(keep[:target].sum())]),

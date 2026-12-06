@@ -1,7 +1,7 @@
 [project]
 name = "xai-aml-prototype"
 version = "0.1.0"
-description = "Explication d'alertes anti-blanchiment sur Property Graph Neo4j (IBM AMLworld, Multi-GIN, GBM, Cypher)"
+description = "Explainable anti-money-laundering alerts with Neo4j, IBM AMLworld, and graph models"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "torch==2.4.1",

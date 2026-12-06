@@ -1,4 +1,4 @@
-"""Comparer deux graines sur des cibles et un détecteur identiques."""
+"""Compare two explainer seeds on the same targets with the detector fixed."""
 
 import json
 
@@ -14,12 +14,12 @@ def main():
     left = {r["target_tx_id"]: r for r in a["records"] if r["split"] == "test"}
     right = {r["target_tx_id"]: r for r in b["records"] if r["split"] == "test"}
     if left.keys() != right.keys():
-        raise ValueError("Les deux expériences ne portent pas sur les mêmes transactions.")
+        raise ValueError("The two experiments use different transactions.")
     comparisons = []
     for key in left:
         x, y = left[key], right[key]
         if x["model_fingerprint"] != y["model_fingerprint"]:
-            raise ValueError("Le détecteur a changé entre les expériences.")
+            raise ValueError("The detector changed between experiments.")
         s, t = set(x["selected_tx_ids"]), set(y["selected_tx_ids"])
         comparisons.append({
             "target_tx_id": key, "jaccard": len(s & t) / len(s | t) if s | t else 1.,
@@ -34,7 +34,7 @@ def main():
         "mean_jaccard_nontrivial": float(np.mean([r["jaccard"] for r in nontrivial]))
         if nontrivial else None,
         "nontrivial_cases": len(nontrivial),
-        "scope": "deux graines; cohorte d'inspection; aucune garantie générale de stabilité",
+        "scope": "Two explainer seeds on the selected inspection cohort",
     }
     write_json(out / "stability.json", report)
     print(json.dumps(report, indent=2))

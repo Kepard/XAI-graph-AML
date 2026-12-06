@@ -1,10 +1,8 @@
-"""M1 : gradient boosting sur les attributs propres, puis avec les features de graphe.
+"""Train M1 gradient boosting with transaction-only and graph feature sets.
 
-Même échantillon d'apprentissage que M2 pour chaque graine (`training_selection`) : tous
-les positifs de train et des négatifs tirés. Deux variantes :
-
-- `m1_attributes` : attributs propres de la transaction, sans les ports ;
-- `m1` : attributs, ports IBM stricts et descripteurs Cypher du voisinage antérieur.
+Use the same seed-specific training samples as M2. m1_attributes uses
+transaction features without ports. m1 adds strict ports and earlier
+neighborhood descriptors from Cypher.
 """
 
 import argparse
@@ -58,7 +56,7 @@ def main():
             fit_seconds = time.perf_counter() - started
             run = out / variant / f"seed{seed}"
             run.mkdir(parents=True, exist_ok=True)
-            # Modèle conservé pour l'expliquer ensuite (`explain_strategies.py`).
+            # Save the model for explain_strategies.py.
             (run / "model.pkl").write_bytes(pickle.dumps(model))
             for split, indices in targets.items():
                 graph = graphs[split]
@@ -73,7 +71,7 @@ def main():
                 "parameters": {k: v for k, v in model.get_params().items()
                                if isinstance(v, (int, float, str, bool, type(None)))},
             })
-            print(f"{variant} graine {seed} : {len(feature_names)} features, "
+            print(f"{variant}, seed {seed}: {len(feature_names)} features, "
                   f"{fit_seconds:.1f} s", flush=True)
 
 

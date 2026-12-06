@@ -1,8 +1,8 @@
-"""M0 : choisir les seuils des règles sur la validation, puis les appliquer en Cypher.
+"""Select M0 rule thresholds on validation and apply them in Cypher.
 
-Les seuils d'éventail sont choisis par l'AP de validation, à partir des descripteurs
-calculés par `features.py`. La règle finale est écrite comme une requête Cypher, exécutée
-dans Neo4j sur toutes les cibles de test et comparée au calcul Python.
+Use the descriptors from features.py to select fan thresholds by AP.
+Execute the resulting standalone query on all test targets and compare
+its scores to Python.
 """
 
 import argparse
@@ -56,7 +56,7 @@ def main():
                                                       index=False)
     query = rule_query(thresholds)
     (run / "rules.cypher").write_text(query + ";\n")
-    # La requête Cypher seule doit redonner exactement les scores calculés en Python.
+    # Require exact agreement between standalone Cypher and Python scores.
     test = parts["test"]
     started, rows, size = time.perf_counter(), [], config["descriptors"]["batch_size"]
     with Neo4jStore() as store:
@@ -67,7 +67,7 @@ def main():
     cypher_seconds = time.perf_counter() - started
     cypher = pd.DataFrame(rows).set_index("tx_id").score.reindex(test.tx_id)
     if not (cypher.to_numpy() == rule_score(test, thresholds).to_numpy()).all():
-        raise AssertionError("Les scores de la requête Cypher diffèrent du calcul Python.")
+        raise AssertionError("Cypher rule scores differ from Python.")
     report = {"thresholds": thresholds, "grid": grid, "rules": RULES,
               "firing_rate": firing, "cypher_test_seconds": cypher_seconds,
               "cypher_test_transactions": len(test), "cypher_matches_python": True}

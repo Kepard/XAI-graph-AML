@@ -10,9 +10,7 @@ DONORS = np.full((2, 6), 9.0)
 
 
 class AdditiveScorer:
-    """log-odds = 2·[t1] + 1·[t2] + 3·[colonne 0 d'origine] − 2·[ajout] ; p = log-odds / 10.
-
-    Garde les mondes reçus, pour vérifier la composition du témoin."""
+    """Record the evaluated worlds for checking the composition of the random control."""
 
     def __init__(self):
         self.worlds = []
@@ -62,9 +60,9 @@ def test_no_perturbation_means_no_fidelity_gap(context):
 
 
 def test_expectation_matches_hand_computation(context):
-    # Fid+ : t1 (2) et t2 (1) retirées chacune avec la probabilité 0,5 → 1,5 en moyenne.
-    # Fid− : seules t3 et t4, sans effet, peuvent être retirées → 0 à attributs fixes ;
-    # l'heure, non citée, est remplacée avec la probabilité 0,5 → 1,5 en version complète.
+    # For Fid+, remove t1 (2) and t2 (1) with probability 0.5 each, averaging 1.5.
+    # For Fid−, removing t3 and t4 has no effect, giving 0 with fixed features.
+    # Replacing uncited time with probability 0.5 gives 1.5 in full mode.
     got = robust(context, Elements((1, 2)), 0.5, 0.5, 4000)
     assert got["fid_plus_logit"] == pytest.approx(1.5, abs=0.1)
     assert got["fid_minus_fixed_logit"] == pytest.approx(0.0, abs=1e-12)

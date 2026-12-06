@@ -6,8 +6,8 @@ from xai_aml.data import CANONICAL, build_graphs, build_test_graph
 from xai_aml.decoys import count_at, is_decoy, make_decoys, perturbed_frame, select
 from xai_aml.descriptors import frame_descriptors
 
-# (émetteur, destinataire, minute, partition). La cible U→V (minute 100) a deux virements
-# reçus par U (Y→U, B→U) et un virement émis par V (V→A) : chaînes et cycles possibles.
+# (sender, recipient, minute, split). Target U→V at minute 100 has two transfers
+# into U (Y→U and B→U) and one from V (V→A), allowing chains and cycles.
 EDGES = [("W1", "W2", 0, "train"), ("W2", "W3", 5, "train"), ("V", "A", 20, "train"),
          ("Y", "U", 50, "train"), ("B", "U", 60, "validation"), ("W3", "W4", 70, "validation"),
          ("W4", "W5", 80, "test"), ("U", "V", 100, "test")]
@@ -45,7 +45,7 @@ def test_decoys_spare_the_target_and_stay_in_its_past(frame, kind):
         assert (decoys.timestamp % 60 == 0).all() and (decoys.label == 0).all()
         assert decoys.tx_id.map(is_decoy).all() and (decoys.source_row < 0).all()
         assert (decoys.from_bank + ":" + decoys.from_account == decoys.source).all()
-        # Niveaux emboîtés.
+        # Nested decoy levels.
         half, full = select(decoys, 0.5, {TARGET: 6}), select(decoys, 1.0, {TARGET: 6})
         assert len(half) == count_at(0.5, 6) == 3 and set(half.tx_id) <= set(full.tx_id)
         assert select(decoys, 0, {TARGET: 6}).empty
@@ -84,6 +84,6 @@ def test_perturbed_graph_keeps_original_indices(frame):
     n = len(frame)
     assert graph.tx_ids[:n] == graphs["test"].tx_ids
     assert graph.edge_index.shape[1] == n + len(decoys)
-    # Les attributs et ports de la cible sont inchangés.
+    # The target keeps its features and ports.
     target = graphs["test"].tx_ids.index(TARGET)
     assert (graph.edge_attr[target] == graphs["test"].edge_attr[target]).all()

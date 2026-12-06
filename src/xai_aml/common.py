@@ -1,4 +1,4 @@
-"""Configuration, graines et artefacts partagés entre les trois étapes."""
+"""Configuration, random seeds, and artifacts shared across the pipeline."""
 
 import hashlib
 import json

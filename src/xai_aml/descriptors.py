@@ -1,19 +1,14 @@
-"""Descripteurs du voisinage local d'une transaction, calculés en Cypher dans Neo4j.
+"""Compute local transaction neighborhood features in Neo4j with Cypher.
 
-Tout est mesuré sur les transactions d'une minute **strictement antérieure** à la cible
-(même règle que le protocole `strict`) : les descripteurs décrivent ce qui est connu au
-moment de la prédiction et peuvent donc servir de features.
+All descriptors use minutes strictly earlier than the target. Query
+families are timed separately. Degrees count each account's transactions,
+distinct partners, and parallel transfers. Cycles count v→…→u paths of
+one to three transfers. Upstream counts w→y→u chains. Recency measures
+whole minutes since each account's last transaction.
 
-Quatre familles de requêtes, chronométrées séparément :
-
-- `degrees` : degrés des deux comptes, contreparties distinctes, virements parallèles ;
-- `cycles` : chemins v→…→u de 1 à 3 transactions qui ferment un cycle avec la cible u→v ;
-- `upstream` : chemins w→y→u de 2 transactions qui aboutissent à l'émetteur ;
-- `recency` : minutes depuis la dernière transaction antérieure de chaque compte.
-
-Un chemin respecte le temps : ses transactions sont d'horodatage croissant (égalités
-admises, la minute ne permettant pas de les ordonner). Les comptages de chemins sont
-plafonnés (`path_cap`) pour borner le coût sur les comptes très connectés.
+Paths use distinct transactions in timestamp order. Timestamp ties are
+allowed because the events cannot be ordered within a minute. The path_cap
+limits the cost for highly connected accounts.
 """
 
 import time
@@ -29,7 +24,7 @@ RECENCY = ["src_since_last", "dst_since_last"]
 FAMILIES = {"degrees": DEGREES, "cycles": CYCLES, "upstream": UPSTREAM, "recency": RECENCY}
 DESCRIPTORS = DEGREES + CYCLES + UPSTREAM + RECENCY
 
-# Une cible u→v ; chaque descripteur est une expression Cypher sur t, u et v.
+# The Cypher expressions use the target t and its endpoints u and v.
 TARGET = """
 UNWIND $ids AS id
 MATCH (u:Account)-[:SENT]->(t:Transaction {dataset_id: $dataset, tx_id: id})-[:TO]->(v:Account)
@@ -39,14 +34,14 @@ _INCREASING = "all(i IN range(0, size(x) - 2) WHERE x[i].timestamp <= x[i + 1].t
 
 
 def _paths(start, end, length):
-    """Chemins de `length` transactions de `start` à `end`, antérieurs et dans l'ordre."""
+    """Match time-ordered paths of the given length from start to end before the target."""
     return (f"COUNT {{ MATCH {start} ((:Account)-[:SENT]->(x:Transaction WHERE {_BEFORE})"
             f"-[:TO]->(:Account)){{{length}}} {end} WHERE {_INCREASING} "
             f"RETURN 1 AS hit LIMIT $cap }}")
 
 
 def _since_last(account):
-    """Minutes depuis la dernière transaction antérieure du compte (−1 sans historique)."""
+    """Return minutes since the account's last earlier transaction, or −1 with no history."""
     return (f"coalesce((t.timestamp - COLLECT {{ MATCH ({account})-[:SENT|TO]-(x:Transaction) "
             f"WHERE {_BEFORE} RETURN x.timestamp AS ts ORDER BY ts DESC LIMIT 1 }}[0]) / 60, -1)")
 
@@ -61,7 +56,7 @@ EXPRESSIONS = {
     "dst_counterparties": (f"COUNT {{ MATCH (w:Account)-[:SENT]->(x:Transaction)-[:TO]->(v) "
                            f"WHERE {_BEFORE} RETURN DISTINCT w }}"),
     "parallel": f"COUNT {{ (u)-[:SENT]->(x:Transaction)-[:TO]->(v) WHERE {_BEFORE} }}",
-    # Un chemin v→…→u de n transactions ferme un cycle de longueur n + 1 avec la cible.
+    # A path v→…→u of n transfers closes an n + 1 transaction cycle with the target.
     **{f"cycles_len{n + 1}": _paths("(v)", "(u)", n) for n in (1, 2, 3)},
     "upstream_paths_2": _paths("(:Account)", "(u)", 2),
     "src_since_last": _since_last("u"),
@@ -78,7 +73,7 @@ QUERIES = {family: family_query(names) for family, names in FAMILIES.items()}
 
 
 def local_descriptors(store, dataset_id, tx_ids, batch_size=200, path_cap=1000):
-    """Descripteurs par transaction et temps cumulé (secondes) par famille de requêtes."""
+    """Return the descriptors and cumulative time in seconds for each query family."""
     tx_ids = list(tx_ids)
     parts = {family: [] for family in QUERIES}
     seconds = dict.fromkeys(QUERIES, 0.0)
@@ -93,21 +88,21 @@ def local_descriptors(store, dataset_id, tx_ids, batch_size=200, path_cap=1000):
         found = pd.DataFrame(rows, columns=["tx_id", *FAMILIES[family]])
         frame = frame.merge(found, on="tx_id", how="left", validate="one_to_one")
     if frame[DESCRIPTORS].isna().any().any():
-        raise ValueError("Une transaction demandée est absente de Neo4j.")
+        raise ValueError("Neo4j is missing a requested transaction.")
     return frame[["tx_id", *DESCRIPTORS]].astype({c: "int64" for c in DESCRIPTORS}), seconds
 
 
 def profile_descriptors(store, dataset_id, tx_id, path_cap=1000):
-    """`PROFILE` de chaque famille sur une transaction : accès à la base et durée."""
+    """Profile each query family on one transaction and report database hits and duration."""
     return {family: store.profile(query, dataset=dataset_id, ids=[tx_id], cap=path_cap)
             for family, query in QUERIES.items()}
 
 
 def reference_descriptors(frame, tx_ids):
-    """Recalcul indépendant (pandas) des degrés et de la récence, pour contrôler Cypher.
+    """Independently recompute the Cypher degree and recency features with pandas.
 
-    Pour chaque compte, les transactions sont triées par minute ; un compte de
-    contreparties distinctes cumulé donne le nombre distinct avant toute coupure.
+    Sort each account's transactions by minute and track distinct counterparties
+    cumulatively before each cutoff.
     """
     def index(by, other):
         ordered = frame.sort_values("timestamp", kind="stable")
@@ -148,7 +143,7 @@ def reference_descriptors(frame, tx_ids):
 
 
 class _Paths:
-    """Chemins de transactions distinctes, d'horodatage croissant, comptés à rebours."""
+    """Count paths of distinct, time-ordered transactions by walking backward."""
 
     def __init__(self, source, target, timestamp):
         self.source, self.timestamp = source, timestamp
@@ -160,7 +155,7 @@ class _Paths:
         self.pair_times = {key: timestamp[edges] for key, edges in self.pair.items()}
 
     def _last_step(self, start, account, latest, used):
-        """Premières transactions possibles : vers `account`, au plus tard à `latest`."""
+        """Return candidate transactions into account at or before latest."""
         key, edges, times = ((account, self.into, self.times) if start is None
                              else ((start, account), self.pair, self.pair_times))
         if key not in edges:
@@ -169,7 +164,7 @@ class _Paths:
         return n - sum(1 for i in used if i in edges[key][:n])
 
     def count(self, start, end, length, cap):
-        """Chemins de `length` transactions de `start` (tout compte si None) à `end`."""
+        """Count paths of the given length from start (any account if None) to end."""
         total = 0
 
         def walk(account, depth, latest, used):
@@ -190,12 +185,12 @@ class _Paths:
 
 
 def frame_descriptors(source, target, timestamp, position, cap=1000):
-    """Les 13 descripteurs de la transaction `position`, recalculés sur ces transactions.
+    """Recompute the 13 descriptors for the target transaction at position.
 
-    Même définition que `EXPRESSIONS` : transactions strictement antérieures, chemins de
-    transactions distinctes et d'horodatage croissant, comptages plafonnés à `cap`,
-    récence en minutes entières. Les tableaux décrivent un ensemble de transactions (par
-    exemple un contexte dont on a retiré une explication) ; la cible en fait partie.
+    Match the Cypher expressions using earlier minutes, distinct time-ordered
+    transactions, counts capped at cap, and recency in whole minutes. The
+    arrays describe a transaction set, such as a perturbed context, including
+    the target.
     """
     source, target, timestamp = map(np.asarray, (source, target, timestamp))
     u, v, limit = source[position], target[position], timestamp[position]

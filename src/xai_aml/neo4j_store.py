@@ -1,15 +1,9 @@
-"""Neo4j stocke le Property Graph et la provenance ; le GNN lit un export stable.
+"""Store the property graph and its provenance in Neo4j for stable GNN exports.
 
-Schéma (chaque élément porte le `dataset_id` de la fenêtre importée) :
-
-    (:Account)-[:HELD_AT]->(:Bank)
-    (:Account)-[:SENT]->(:Transaction)-[:TO]->(:Account)
-    (:Transaction)-[:IN_PATTERN {line}]->(:Pattern)            vérité terrain
-    (:Explanation)-[:EXPLAINS]->(:Transaction)                  cible expliquée
-    (:Explanation)-[:INCLUDES {rank, score}]->(:Transaction)    transactions retenues
-
-Une transaction est un nœud : c'est l'objet classé, et une explication ou un motif
-est un ensemble de transactions, relié à elles dans le graphe.
+Each item carries its dataset_id. Accounts are linked to banks by HELD_AT
+and to transactions by SENT and TO. IN_PATTERN links transactions to
+ground truth. EXPLAINS links an explanation to its target, and INCLUDES
+links it to selected transactions in order.
 """
 
 import json
@@ -22,7 +16,7 @@ from neo4j import GraphDatabase
 from xai_aml.common import ROOT
 from xai_aml.data import CANONICAL
 
-# Propriétés propres au nœud Transaction ; banques et comptes sont portés par la structure.
+# Store transaction attributes on the node. Graph structure holds banks and accounts.
 TRANSACTION_PROPERTIES = [
     "tx_id", "source_row", "timestamp", "amount_received", "receiving_currency",
     "amount_paid", "payment_currency", "payment_format", "label", "split",
@@ -42,13 +36,13 @@ SCHEMA = [
     "FOR (t:Transaction) ON (t.dataset_id, t.timestamp)",
     "CREATE INDEX aml_transaction_split IF NOT EXISTS "
     "FOR (t:Transaction) ON (t.dataset_id, t.split)",
-    # Ancien schéma (transactions en relations) : index devenu inutile.
+    # Remove the legacy index from when transactions were relationships.
     "DROP INDEX aml_transaction IF EXISTS",
 ]
 
 
-# Justesse : transactions de l'explication qui appartiennent à un motif de la cible, et
-# partie du motif antérieure à la cible (ce qu'une explication causale peut retrouver).
+# Correctness counts shared pattern members and the earlier part of the pattern
+# that a causal explanation can recover.
 CORRECTNESS_QUERY = """
 MATCH (e:Explanation {dataset_id: $dataset, run: $run})-[:EXPLAINS]->(t:Transaction)
 WHERE EXISTS { (t)-[:IN_PATTERN]->(:Pattern) }
@@ -84,7 +78,7 @@ class Neo4jStore:
             return session.run(query, **params).data()
 
     def profile(self, query, **params):
-        """`PROFILE` d'une requête : accès à la base (db hits) et durée en millisecondes."""
+        """Profile a query and return database hits and elapsed milliseconds."""
         def hits(plan):
             return plan.get("dbHits", 0) + sum(hits(child) for child in plan.get("children", []))
         with self.driver.session(database=self.database) as session:
@@ -101,7 +95,7 @@ class Neo4jStore:
         dataset_id = manifest["dataset_id"]
         self.query("MERGE (d:Dataset {id: $id}) SET d.manifest = $manifest",
                    id=dataset_id, manifest=json.dumps(manifest))
-        # 1. Banques et comptes, une seule fois chacun.
+        # 1. Import each bank and account once.
         accounts = pd.concat([
             df[["source", "from_bank", "from_account"]].set_axis(["uid", "bank", "account"], axis=1),
             df[["target", "to_bank", "to_account"]].set_axis(["uid", "bank", "account"], axis=1),
@@ -115,7 +109,7 @@ class Neo4jStore:
                 MERGE (a)-[:HELD_AT]->(b)
             """, rows=accounts.iloc[start:start + batch_size].to_dict("records"),
                        dataset=dataset_id)
-        # 2. Transactions et leurs deux extrémités ; les virements parallèles restent distincts.
+        # 2. Import each transaction with its endpoints, preserving parallel transfers.
         rows = df[["source", "target", *TRANSACTION_PROPERTIES]]
         for start in range(0, len(rows), batch_size):
             self.query("""
@@ -130,11 +124,10 @@ class Neo4jStore:
                        dataset=dataset_id)
 
     def fetch_transactions(self, dataset_id, chunk_seconds=6 * 3600):
-        """Export reconstruit depuis la structure : comptes et banques viennent des nœuds.
+        """Export transactions with accounts and banks reconstructed from graph nodes.
 
-        Lu par tranches de temps disjointes et croissantes (index sur `timestamp`) : l'ordre
-        global (minute, ligne source) est celui d'une seule requête, sans trier en mémoire
-        tout le jeu, ce qui dépassait le tas de Neo4j au-delà de 900 000 transactions.
+        Read in six-hour batches in global (timestamp, source row) order to
+        avoid exceeding Neo4j heap memory on windows above 900,000 transactions.
         """
         bounds = self.query("""
             MATCH (t:Transaction {dataset_id: $dataset})
@@ -155,14 +148,14 @@ class Neo4jStore:
         return pd.DataFrame([r["row"] for r in rows])[CANONICAL]
 
     def import_patterns(self, records):
-        """Vérité terrain : un nœud par tentative, relié à ses transactions."""
+        """Store one ground-truth node per attempt and link its transactions."""
         self.ensure_schema()
         datasets = {r["dataset_id"] for r in records}
         if len(datasets) > 1:
-            raise ValueError("Les motifs importés doivent provenir d'un seul dataset.")
+            raise ValueError("All imported patterns must belong to one dataset.")
         for dataset_id in datasets:
             self._check_transactions(dataset_id, [t for r in records for t in r["tx_ids"]],
-                                     "Un motif")
+                                     "A pattern")
         self.query("""
             UNWIND $records AS record
             MERGE (p:Pattern {dataset_id: record.dataset_id, id: record.id})
@@ -190,13 +183,13 @@ class Neo4jStore:
             WHERE t.tx_id IN $ids RETURN count(DISTINCT t) AS n
         """, dataset=dataset_id, ids=tx_ids)[0]["n"]
         if count != len(set(tx_ids)):
-            raise ValueError(f"{owner} référence une transaction absente de Neo4j.")
+            raise ValueError(f"{owner} references a transaction absent from Neo4j.")
 
     def save_explanation(self, record):
-        """Nœud Explanation relié à sa cible et, dans l'ordre, aux transactions retenues."""
+        """Link an explanation node to its target and the selected transactions in order."""
         selected = record["selected_tx_ids"]
         self._check_transactions(record["dataset_id"], [record["target_tx_id"]] + selected,
-                                 "L'explication")
+                                 "An explanation")
         relational = {"metrics", "target_tx_id", "selected_tx_ids", "selected_scores"}
         properties = {k: v for k, v in record.items() if k not in relational}
         properties["metrics_json"] = json.dumps(record["metrics"], allow_nan=False)
@@ -218,8 +211,7 @@ class Neo4jStore:
                    target=record["target_tx_id"], selected=selected, scores=scores)
 
     def save_explanations(self, records, batch_size=500):
-        """Comme `save_explanation`, par lots ; une explication sans transaction (E5)
-        n'a pas de relation `INCLUDES`."""
+        """Save explanations in batches. Feature-only explanations have no INCLUDES edges."""
         relational = {"metrics", "target_tx_id", "selected_tx_ids", "selected_scores"}
         for dataset_id in {r["dataset_id"] for r in records}:
             ids = {t for r in records if r["dataset_id"] == dataset_id
@@ -259,7 +251,7 @@ class Neo4jStore:
         return rows[0]["row"] if rows else None
 
     def delete_dataset(self, dataset_id):
-        """Supprimer tout ce qui appartient à une fenêtre importée, par lots."""
+        """Delete all items belonging to one dataset in batches."""
         for label in ("Explanation", "Pattern", "Transaction", "Account", "Bank"):
             self.query(f"""
                 MATCH (n:{label} {{dataset_id: $id}})
